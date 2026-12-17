@@ -33,7 +33,7 @@ const WORDS = {
 export function followUps(round) {
   const out = [];
   if (round.situation) out.push({ step: 'situation', prompt: round.situation.question, target: round.situation.target, starter: round.situation.focus });
-  if (round.second) out.push({ step: 'second', prompt: round.second.question, target: round.second.target });
+  if (round.second) out.push({ step: 'second', prompt: round.second.question, prompt_hi: round.second.question_hi, time: round.second.time, target: round.second.target });
   (round.more ?? []).forEach((m, i) => out.push({ step: String(i), prompt: m.question, target: m.target, speaker: m.speaker, options: m.options, answer: m.answer, discover: true }));
   return out;
 }
@@ -231,7 +231,7 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
           <div className="game-panel">
             <Scene key={`say-${index}-${follow}`} content={content} round={round} follow={current} step="say" lang={lang} beginner={beginner}
               success={result?.ok} said={said} />
-            {current?.prompt && <p className="game-prompt">{current.prompt}</p>}
+            {current?.prompt && <p className="game-prompt">{lang === 'hi' && current.prompt_hi ? current.prompt_hi : current.prompt}</p>}
             <p className="game-target">
               {round.check === 'open' && !current ? (round.starter
                 ? <><em>{round.starter}</em> …</>

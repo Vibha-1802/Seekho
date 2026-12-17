@@ -21,6 +21,8 @@ GAMES = ["pause_architect", "thinking_cafe", "listening_camera", "language_backp
          "family_group_chat", "lost_and_found", "movie_director"]
 GRAMMAR_GAMES = {"time_post_office", "family_group_chat", "lost_and_found", "movie_director"}
 JOINERS = {"and", "but", "because", "so", "then", "also", "or"}
+TIME_WORDS = {"will", "shall", "going", "tomorrow", "yesterday", "today", "next", "last", "ago", "now", "was", "were",
+              "did", "do", "does", "be", "been"}
 STOP = {"i", "am", "is", "are", "a", "an", "the", "to", "in", "on", "of", "my", "and", "me", "it", "at", "for", "with"}
 TOPIC_EMOJI = {"name": "🙋‍♀️", "hometown": "🏡", "education": "🎓", "family": "👨‍👩‍👧", "interests": "🎨",
                "skills": "🛠️", "experience": "💼", "ambitions": "🌟", "other": "💬"}
@@ -172,8 +174,15 @@ def find(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, 
     items = [{"hindi": t["original"], "english": t["meaning"], "topic": t["topic"]} for t in thoughts
              if t.get("language") != "english" and real_hindi(t["original"]) and latin(t["meaning"])
              and sayable(t["meaning"]) and one_idea(t["meaning"])]
+    seen_english, unique = set(), []
+    for i in items:  # two Hindi bits with the same English are one card, not two
+        k = " ".join(keys(i["english"]))
+        if k not in seen_english:
+            seen_english.add(k)
+            unique.append(i)
+    items = unique
     if (bridge and latin(bridge["english"]) and real_hindi(bridge["hindi"]) and sayable(bridge["english"]) and one_idea(bridge["english"])
-            and not any(i["hindi"] == bridge["hindi"] for i in items)):
+            and not any(i["hindi"] == bridge["hindi"] or keys(i["english"]) == keys(bridge["english"]) for i in items)):
         items.insert(0, {"hindi": bridge["hindi"], "english": bridge["english"], "topic": "other"})
     if items:
         add("language_backpack", len(items), games["language_backpack"]["affects_communication"],
@@ -499,8 +508,10 @@ ASK = {
                          "situations: for each chunk, a made-up question from a new friend and a short sample answer that uses the chunk.",
     "family_group_chat": "turns: 2 made-up chat turns that change the person (he, she, they, my parents). Each has a made-up speaker "
                          "name, a question, the target reply with correct agreement, and 'other', the same reply with the agreement changed.",
-    "time_post_office": "time: past, present or future for the corrected sentence. second: a made-up question that moves the same "
-                        "event to a different time, and the target sentence.",
+    "time_post_office": "time: past, present or future for the corrected sentence. second: another event from HER transcript "
+                        "that happens at a different time (for example 'I को to shopping. Tomorrow.' means 'I will go shopping "
+                        "tomorrow.'). target is that event said correctly in its time; question is a short instruction, never "
+                        "an open question. If her transcript has no other event, move the same event to tomorrow. Use only her words.",
     "lost_and_found": "alternatives: other correct ways to say the corrected sentence, if any.",
     "movie_director": "who, doing, what: the corrected sentence split into who, doing what, and the rest. Use only its words.",
     "thinking_cafe": "order_question: one friendly follow-up question about her topic, like a café order.",
@@ -555,8 +566,21 @@ def merge(content, extra, transcript, log):
         r = content["rounds"][0]
         if extra.time in ("past", "present", "future"):
             r["time"] = extra.time
-        if extra.second and safe_text(extra.second.target, transcript) and safe_text(extra.second.question, transcript):
-            r["second"] = {"question": extra.second.question + " (made-up)", "target": extra.second.target}
+        second = extra.second
+        if second and safe_text(second.target, transcript):
+            # Her own event at another time. Code writes the instruction, so it can never contradict the target.
+            time = when(second.target)
+            wanted = [k for k in content_words(second.target) if k not in TIME_WORDS]
+            from_her = set(keys(transcript))
+            share = sum(k in from_her for k in wanted) / len(wanted) if wanted else 0
+            if time != r["time"] and share >= 0.6 and not new_names(second.target, transcript):
+                box = {"past": "Past", "present": "Present", "future": "Future"}[time]
+                r["second"] = {"time": time, "target": second.target,
+                               "question": f"Your next letter goes to the {box} mailbox. Say it for that time.",
+                               "question_hi": {"past": "अगली चिट्ठी 'बीता' डाकबॉक्स में जाती है।", "present": "अगली चिट्ठी 'अभी' डाकबॉक्स में जाती है।",
+                                               "future": "अगली चिट्ठी 'आगे' डाकबॉक्स में जाती है।"}[time]}
+            else:
+                reject("second letter", "same time as the first, not her own words, or a new name")
     elif game == "lost_and_found":
         r = content["rounds"][0]
         r["accept"] = [a for a in extra.alternatives if safe_text(a, transcript) and not new_names(a, transcript)][:3]

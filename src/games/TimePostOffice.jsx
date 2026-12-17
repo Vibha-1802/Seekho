@@ -11,7 +11,10 @@ export default function TimePostOffice({ content, round, follow, step, lang, suc
   return (
     <div className="post-scene">
       <div className={`post-letter${box ? ` in-${box}` : ''}${success ? ' stamped' : ''}`}>
-        <span aria-hidden="true">✉️</span> {follow ? follow.prompt : content.notice.letter}
+        {/* A follow-up is a new letter to another mailbox; the instruction is shown once, below. */}
+        <span aria-hidden="true">✉️</span> {follow
+          ? `${lang === 'hi' ? 'नई चिट्ठी →' : 'New letter →'} ${BOXES.find(([id]) => id === follow.time)?.[lang === 'hi' ? 2 : 1] ?? ''} ${BOXES.find(([id]) => id === follow.time)?.[3] ?? ''}`
+          : content.notice.letter}
         {success && <span className="post-stamp" aria-hidden="true">DELIVERED</span>}
       </div>
       {step === 'discover' && !follow && (

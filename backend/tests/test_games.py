@@ -362,3 +362,27 @@ def test_hear_it_slowly_asks_sarvam_for_a_slower_pace():
                                           "character_id": "didi", "tone": "gentle"}, headers=me)
         assert r.status_code == 200
     assert len(sent) == 2 and sent[1] < sent[0] * 0.7  # clearly slower, and not served from the normal cache
+
+
+def test_post_office_second_letter_is_her_own_other_event_and_never_contradicts():
+    transcript = "I Go to college yesterday. I को to shopping. Tomorrow."
+    item = {"concept_id": "past", "category": "tense", "original": "I Go to college yesterday.",
+            "suggested": "I went to college yesterday.", "explanation": "x"}
+    own = FakeLLM({"time": "past", "second": {"question": "What will you do tomorrow?", "target": "I will go shopping tomorrow."}})
+    c = asyncio.run(games.build_content("time_post_office", {"items": [item]}, "beginner", transcript, {"f": own}))
+    second = c["rounds"][0]["second"]
+    assert second["target"] == "I will go shopping tomorrow." and second["time"] == "future"
+    assert second["question"] == "Your next letter goes to the Future mailbox. Say it for that time."  # code, not the LLM
+    invented = FakeLLM({"time": "past", "second": {"question": "q", "target": "I will visit the zoo with my cousin tomorrow."}})
+    c = asyncio.run(games.build_content("time_post_office", {"items": [item]}, "beginner", transcript, {"f": invented}))
+    assert "second" not in c["rounds"][0] and c["guard_log"][0]["target"] == "second letter"
+    same_time = FakeLLM({"time": "past", "second": {"question": "q", "target": "I went shopping yesterday."}})
+    c = asyncio.run(games.build_content("time_post_office", {"items": [item]}, "beginner", transcript, {"f": same_time}))
+    assert "second" not in c["rounds"][0]
+
+
+def test_backpack_does_not_repeat_the_same_english():
+    thoughts = [{"topic": "ambitions", "original": "मुझे इंग्लिश सीखनी है", "meaning": "I want to learn English.", "language": "hindi"},
+                {"topic": "ambitions", "original": "इंग्लिश सीखना चाहती हूँ", "meaning": "I want to learn English.", "language": "hindi"}]
+    found, _ = games.find({"pauses": []}, [], [], [], [], thoughts, None, None, games.config("games"), False)
+    assert len(found["language_backpack"]["source"]["items"]) == 1
