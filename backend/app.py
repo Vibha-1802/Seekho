@@ -33,6 +33,7 @@ from .transcription.reconcile import align, reconcile, to_tokens
 MAX_UPLOAD = 1_200_000
 MAX_STREAM_BYTES = 16000 * 2 * 35
 MAX_STREAMS = 8
+SLOW_PACE = 0.65  # "Hear it slowly": share of the character's normal pace
 
 
 LOOPBACK = {"localhost", "127.0.0.1", "[::1]", "::1"}
@@ -404,7 +405,8 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
         if not text or not voice or not key:
             raise HTTPException(404, "Nothing to read aloud")
         tone = voices["tones"].get(body.get("tone"), voices["tones"]["gentle"])
-        pace = round(min(2, max(0.5, tone["pace"] * voice["paceScale"] * (0.8 if slow else 1))), 2)
+        # Slow is clearly slower (0.65×), never below Bulbul's lowest pace of 0.5.
+        pace = round(min(2, max(0.5, tone["pace"] * voice["paceScale"] * (SLOW_PACE if slow else 1))), 2)
         language = "hi-IN" if lang == "hi" else "en-IN"
         cache_key = (text, language, voice["speaker"], pace, tone["temperature"])
         if cache_key not in voice_cache:

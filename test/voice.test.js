@@ -18,7 +18,7 @@ test('fallback speaks each segment in its own language', async () => {
   const logs = [];
   const run = playSegments(segments, { fetchAudio: () => Promise.reject(new Error('no voice')), speed: 'slow', rate: 1, log: (l) => logs.push(l) });
   await run.done;
-  assert.deepEqual(spoken, [['अब ऐसे कहें:', 'hi-IN', 1], ['I live in Jaipur.', 'en-IN', 0.75]]);
+  assert.deepEqual(spoken, [['अब ऐसे कहें:', 'hi-IN', 1], ['I live in Jaipur.', 'en-IN', 0.65]]);
   assert.equal(logs.length, 2);
   assert.match(logs[1], /en-IN/);
   assert.equal(browserLang({ lang: 'en' }), 'en-IN');

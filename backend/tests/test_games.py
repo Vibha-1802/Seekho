@@ -301,3 +301,32 @@ def test_hesitation_sounds_are_fillers_not_hindi_and_do_not_open_the_backpack():
     assert "language_backpack" not in games_found and "thinking_cafe" in games_found
     assert r["mathematical_speech_analysis"]["metrics"]["hindi_ratio"]["value"] == 0
     assert any(g["target"] == "thought" and g["action"] == "dropped" for g in r["guard_log"])
+
+
+def test_hear_it_slowly_asks_sarvam_for_a_slower_pace():
+    sent = []
+
+    class Reply:
+        status_code, text = 200, ""
+
+        def json(self):
+            return {"transcript": "My father work in a bank", "words": [], "audios": ["aGk="]}
+
+    class Http:
+        async def post(self, url, **kw):
+            if "text-to-speech" in url:
+                sent.append(kw["json"]["pace"])
+            return Reply()
+
+    app = create_app(env={"SARVAM_API_KEY": "k", "WHISPER_OFF": "1", "FILLER_PASS": "0"}, client=Http(),
+                     store=Store(":memory:"), llm={"f": FakeLLM({"patterns": [SVA]})})
+    client = TestClient(app)
+    me = {"x-session-id": "s1", "x-learner-id": "l1"}
+    rid = client.post("/reconcile", content=wav(), headers={**me, "content-type": "audio/wav"}).json()["recording_id"]
+    gid = client.post("/api/analyse", json={"recording_id": rid}, headers=me).json()["games"]["invitation"]["game_id"]
+    client.post("/api/games", json={"game_id": gid}, headers=me)
+    for speed in ("normal", "slow"):
+        r = client.post("/api/tts", json={"game_id": gid, "round": 0, "part": "target", "speed": speed,
+                                          "character_id": "didi", "tone": "gentle"}, headers=me)
+        assert r.status_code == 200
+    assert len(sent) == 2 and sent[1] < sent[0] * 0.7  # clearly slower, and not served from the normal cache

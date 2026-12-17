@@ -14,7 +14,7 @@ function browserSay(segment, { rate = 1, pitch = 1, slow = false }) {
     const voice = synth.getVoices().find((v) => v.lang === line.lang)
       ?? synth.getVoices().find((v) => v.lang.startsWith(line.lang.slice(0, 2)));
     if (voice) line.voice = voice;
-    line.rate = rate * (slow && segment.role === 'target' ? 0.75 : 1);
+    line.rate = rate * (slow && segment.role === 'target' ? 0.65 : 1);
     line.pitch = pitch;
     line.onend = resolve;
     line.onerror = resolve;

@@ -14,14 +14,14 @@ const LANG_KEY = 'didi-explain-lang';
 const STEPS = ['notice', 'discover', 'understand', 'say'];
 const WORDS = {
   en: {
-    back: 'Back', hint: 'Hint', skip: 'Skip', hear: 'Hear it', slow: 'Slowly', next: 'Next', go: "Let's go",
+    back: 'Back', hint: 'Hint', skip: 'Skip', hear: 'Hear it', slow: 'Hear it slowly', next: 'Next', go: "Let's go",
     record: 'Say it', stop: 'Stop', again: 'Try again', moveOn: "Let's move on, you did well", listening: 'Listening… press Stop when you finish.',
     checking: 'Listening to you…', canSay: 'What you can say now', recordAgain: 'Record my answer again', done: 'Done for now',
     skipped: "That's okay. We'll keep this game for another day.", why: 'Why', step: ['Notice', 'Discover', 'Understand', 'Say it'],
     loading: 'Setting up your game…', yourTurn: 'Your turn',
   },
   hi: {
-    back: 'वापस', hint: 'संकेत', skip: 'छोड़ें', hear: 'सुनिए', slow: 'धीरे', next: 'आगे', go: 'चलिए',
+    back: 'वापस', hint: 'संकेत', skip: 'छोड़ें', hear: 'सुनिए', slow: 'धीरे सुनिए', next: 'आगे', go: 'चलिए',
     record: 'बोलिए', stop: 'रोकें', again: 'फिर से', moveOn: 'चलिए आगे बढ़ें, आपने अच्छा किया', listening: 'सुन रही हूँ… पूरा होने पर "रोकें" दबाएँ।',
     checking: 'आपको सुन रही हूँ…', canSay: 'अब आप यह कह सकती हैं', recordAgain: 'मेरा जवाब फिर से रिकॉर्ड करें', done: 'अभी के लिए बस',
     skipped: 'कोई बात नहीं। यह खेल किसी और दिन के लिए रखेंगे।', why: 'क्यों', step: ['देखिए', 'खोजिए', 'समझिए', 'बोलिए'],
@@ -60,7 +60,6 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
   const [playing, setPlaying] = useState('');
   const [said, setSaid] = useState([]);
   const [skipped, setSkipped] = useState(false);
-  const [speed, setSpeed] = useState('normal');
   const recorder = useRef(null);
   const player = useRef(null);
   const heading = useRef(null);
@@ -92,13 +91,13 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
     try { sessionStorage.setItem(LANG_KEY, next); } catch { /* this screen only */ }
   }
 
-  async function hear(part, overrideLang) {
+  async function hear(part, speed = 'normal') {
     stopSpeaking();
     player.current?.stop();
     if (rec !== 'idle') return; // only one recording or voice at a time
     const text = part === 'reason' ? (lang === 'hi' ? round.reason_hi : round.reason_en) : target;
-    const segLang = part === 'reason' ? (overrideLang ?? lang) : 'en';
-    setPlaying(part);
+    const segLang = part === 'reason' ? lang : 'en';
+    setPlaying(`${part}-${speed}`);
     player.current = playSegments([{ text, lang: segLang, role: part === 'target' ? 'target' : 'explanation' }], {
       speed,
       rate: tone?.rate,
@@ -241,8 +240,12 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
                   : <strong>{target}</strong>}
             </p>
             <div className="game-row">
-              <button type="button" className="game-chip" onClick={() => hear('target')} disabled={!!playing || rec !== 'idle'}>{w.hear}</button>
-              <button type="button" className="game-chip" aria-pressed={speed === 'slow'} onClick={() => setSpeed((s) => (s === 'slow' ? 'normal' : 'slow'))}>{w.slow}</button>
+              <button type="button" className="game-chip" onClick={() => hear('target')} disabled={!!playing || rec !== 'idle'}>
+                {playing === 'target-normal' ? '…' : w.hear}
+              </button>
+              <button type="button" className="game-chip" onClick={() => hear('target', 'slow')} disabled={!!playing || rec !== 'idle'}>
+                {playing === 'target-slow' ? '…' : w.slow}
+              </button>
             </div>
             {rec === 'recording'
               ? <button type="button" className="game-main" onClick={stopRecording}>{w.stop}</button>
