@@ -1,6 +1,14 @@
 {
-  "note": "Which practice is offered, chosen from the measurements. Untested assumptions; change freely.",
-  "priority": ["say_more", "sentence_building", "pauses", "repetition", "hindi_phrases", "fillers"],
+  "note": "Which practice is offered, chosen from the measurements. Untested assumptions; change freely. stumbles = a word said twice in a row (\"like like\"); repetition = one word used in 3+ separate places.",
+  "priority": [
+    "say_more",
+    "sentence_building",
+    "pauses",
+    "stumbles",
+    "repetition",
+    "hindi_phrases",
+    "fillers"
+  ],
   "say_more_max_words": 15,
   "say_more_max_speech_s": 10,
   "pause_frequency_per_min": 8,
@@ -11,7 +19,6 @@
   "min_attempted_sentences": 2,
   "abandoned_or_false_starts": 2,
   "repeated_word_count": 3,
-  "immediate_restarts": 2,
   "hindi_ratio_percent": 40,
   "filler_per_min": 6,
   "starters": {
@@ -24,15 +31,43 @@
     "ambitions": "I want to ___ because ___."
   },
   "alternatives": {
-    "like": ["enjoy", "love"],
-    "want": ["would like", "hope"],
-    "good": ["nice", "great"],
-    "very": ["really", "so"],
-    "study": ["learn", "read"],
-    "work": ["do my job"],
-    "happy": ["glad", "pleased"],
-    "big": ["large"],
-    "also": ["too"],
-    "then": ["after that", "next"]
-  }
+    "like": [
+      "enjoy",
+      "love"
+    ],
+    "want": [
+      "would like",
+      "hope"
+    ],
+    "good": [
+      "nice",
+      "great"
+    ],
+    "very": [
+      "really",
+      "so"
+    ],
+    "study": [
+      "learn",
+      "read"
+    ],
+    "work": [
+      "do my job"
+    ],
+    "happy": [
+      "glad",
+      "pleased"
+    ],
+    "big": [
+      "large"
+    ],
+    "also": [
+      "too"
+    ],
+    "then": [
+      "after that",
+      "next"
+    ]
+  },
+  "stumble_count": 1
 }

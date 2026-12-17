@@ -8,6 +8,10 @@ import re
 
 from ..text import describe, tokenize
 from .common import num
+from .speech_math import immediate_restarts
+
+SMALL = {"the", "and", "a", "an", "is", "am", "are", "to", "in", "of", "my", "i", "me", "it", "for", "on", "at", "was",
+         "with", "that", "this", "so", "but", "or", "be", "you", "your", "he", "she", "we", "they"}
 
 DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -16,7 +20,8 @@ TITLES = {
     "say_more": ("Ideas to say more", "और बताने के लिए कुछ विचार"),
     "pauses": ("Ideas for what to say next", "आगे क्या बोलें, इसके लिए विचार"),
     "sentence_building": ("Sentences you can build on", "ऐसे वाक्य जिन्हें आप बना सकती हैं"),
-    "repetition": ("Fill the gap with a new word", "खाली जगह में नया शब्द भरें"),
+    "stumbles": ("Say it once, smoothly", "एक बार में, आराम से बोलें"),
+    "repetition": ("Another way to say it", "इसे कहने का एक और तरीका"),
     "hindi_phrases": ("Your ideas, in English", "आपके विचार, अंग्रेज़ी में"),
     "fillers": ("A quiet breath instead of 'umm'", "'umm' की जगह एक शांत साँस"),
     "polish": ("Say your answer once more", "अपना जवाब एक बार और बोलें"),
@@ -28,8 +33,10 @@ INTROS = {
                "जब आप सोचने के लिए रुकें, तो इनमें से कोई एक आपको अगले विचार तक ले जा सकता है:"),
     "sentence_building": ("Here is your own answer as short, complete sentences. Say each one:",
                           "यह आपका ही जवाब है, छोटे और पूरे वाक्यों में। हर वाक्य बोलकर देखें:"),
-    "repetition": ("You used one word a few times. Try a new word in the gap:",
-                   "आपने एक शब्द कई बार बोला। खाली जगह में नया शब्द बोलकर देखें:"),
+    "stumbles": ("While thinking, you said a word twice. That is normal. Here is the sentence said once:",
+                 "सोचते समय आपने एक शब्द दो बार कहा। यह सामान्य है। यह रहा वाक्य, एक बार में:"),
+    "repetition": ("You used one word in a few different sentences. That is fine. If you like, try another word that fits:",
+                   "आपने एक शब्द कई अलग वाक्यों में बोला। यह ठीक है। चाहें तो कोई और सही शब्द आज़माएँ:"),
     "hindi_phrases": ("You said these in Hindi. Here they are in English:",
                       "आपने ये बातें हिंदी में कहीं। अंग्रेज़ी में ऐसे कह सकती हैं:"),
     "fillers": ("When you need a moment, take a quiet breath, then go on. Try it here:",
@@ -77,12 +84,13 @@ def detect(math, mix, vocab, behaviour, events, sentences, tokens, settings):
         found["sentence_building"] = f"completed English sentences {done['numerator']} ÷ {done['denominator']} = {num(done['value'])}"
     elif stops >= settings["abandoned_or_false_starts"]:
         found["sentence_building"] = f"{stops} sentences started and left"
-    repeated = {w: c for w, c in (vocab.get("repeated_lexical") or {}).items() if c >= settings["repeated_word_count"]}
-    restarts = len(math.get("metrics", {}).get("false_starts", {}).get("immediate_restarts", []))
+    said_twice = immediate_restarts(tokens)
+    if len(said_twice) >= settings["stumble_count"]:
+        found["stumbles"] = "said twice in a row: " + ", ".join(f"'{w} {w}'" for w in said_twice)
+    repeated = {w: c for w, c in spread_counts(tokens).items() if c >= settings["repeated_word_count"]}
     if repeated:
-        found["repetition"] = ", ".join(f"'{w}' × {c}" for w, c in sorted(repeated.items(), key=lambda x: -x[1]))
-    elif restarts >= settings["immediate_restarts"]:
-        found["repetition"] = f"{restarts} immediate restarts"
+        found["repetition"] = "in separate places: " + ", ".join(
+            f"'{w}' × {c}" for w, c in sorted(repeated.items(), key=lambda x: -x[1]))
     hindi = value(m, "hindi_ratio")
     if hindi is not None and hindi >= settings["hindi_ratio_percent"]:
         found["hindi_phrases"] = f"Hindi words {num(hindi)}% ≥ {settings['hindi_ratio_percent']}%"
@@ -92,27 +100,72 @@ def detect(math, mix, vocab, behaviour, events, sentences, tokens, settings):
     return found
 
 
-def gap_items(vocab, material, upgraded, transcript, settings):
-    """A sentence with her repeated word blanked, and other words that fit. Every option is acceptable."""
-    repeated = sorted((vocab.get("repeated_lexical") or {}).items(), key=lambda x: -x[1])
+def spread_counts(tokens):
+    """How often each content word appears, not counting a repeat said straight after itself
+    ("I like like dancing" is one "like" said twice in a stumble, not two uses)."""
+    counts, last = {}, None
+    for t in tokens:
+        if t["filler"]:
+            continue
+        key = t["key"]
+        if key != last and t["script"] == "latin" and len(key) > 2 and key not in SMALL:
+            counts[key] = counts.get(key, 0) + 1
+        last = key
+    return counts
+
+
+def said_once(tokens):
+    """Her words with fillers removed and a word or two-word phrase said twice in a row kept once."""
+    kept = []
+    for t in tokens:
+        if t["filler"]:
+            continue
+        if kept and kept[-1]["key"] == t["key"]:
+            continue
+        kept.append(t)
+    out, i = [], 0
+    while i < len(kept):  # "I want I want" -> "I want"
+        if i + 3 < len(kept) and [k["key"] for k in kept[i:i + 2]] == [k["key"] for k in kept[i + 2:i + 4]]:
+            i += 2
+            continue
+        out.append(kept[i]["text"])
+        i += 1
+    return " ".join(out)
+
+
+def stumble_items(tokens, upgraded):
+    """The sentence said once: from the upgraded answer when it has the word, else her own words cleaned."""
+    words = [w.split()[-1].lower() for w in immediate_restarts(tokens)]
+    items = []
+    for word in words:
+        source = next((s for s in sentences_of(upgraded) if re.search(rf"\b{re.escape(word)}\b", s, re.I) and english(s)), None)
+        if not source:
+            own = [s for s in sentences_of(said_once(tokens)) if re.search(rf"\b{re.escape(word)}\b", s, re.I) and english(s)]
+            source = own[0] if own else None
+        if source and all(i["say"] != source for i in items):
+            items.append({"say": source})
+    return items[:2]
+
+
+def variety_items(tokens, material, upgraded, settings):
+    """A sentence from the upgraded answer with the often-used word marked, and other words that fit.
+    Every option is fine; the learner's own word stays one of them."""
+    repeated = sorted(spread_counts(tokens).items(), key=lambda x: -x[1])
     offered = {a["word"].lower(): [o for o in a["options"] if english(o)] for a in material.get("alternatives", [])}
     items = []
-    for word, _ in repeated:
+    for word, count in repeated:
+        if count < settings["repeated_word_count"]:
+            break
         options = offered.get(word) or settings["alternatives"].get(word)
-        if not options:
-            continue
-        source = next((s for s in sentences_of(upgraded) + sentences_of(transcript)
-                       if re.search(rf"\b{re.escape(word)}\b", s, re.I) and english(s)), None)
-        if not source:
-            continue
-        gapped = re.sub(rf"\b{re.escape(word)}\b", "___", source, count=1, flags=re.I)
-        items.append({"sentence": gapped, "options": [word, *options[:2]], "word": word})
+        source = next((s for s in sentences_of(upgraded) if re.search(rf"\b{re.escape(word)}\b", s, re.I) and english(s)), None)
+        if options and source:
+            items.append({"sentence": source, "options": [word, *options[:2]], "word": word})
         if len(items) == 2:
             break
     return items
 
 
-def build(kind, material, vocab, thoughts, bridge, upgraded, transcript, settings):
+def build(kind, material, vocab, thoughts, bridge, upgraded, transcript, settings, tokens=()):
     """Items for one practice kind, or None when there is nothing real to offer."""
     if kind in ("say_more", "pauses"):
         given = [p for p in material.get("idea_prompts", []) if english(p) and "___" in p]
@@ -123,8 +176,10 @@ def build(kind, material, vocab, thoughts, bridge, upgraded, transcript, setting
     if kind == "sentence_building":
         examples = [s for s in material.get("example_sentences", []) if english(s)] or sentences_of(upgraded)
         return [{"say": s} for s in examples[:3]] or None
+    if kind == "stumbles":
+        return stumble_items(tokens, upgraded) or None
     if kind == "repetition":
-        return gap_items(vocab, material, upgraded, transcript, settings) or None
+        return variety_items(tokens, material, upgraded, settings) or None
     if kind == "hindi_phrases":
         pairs = [{"hindi": t["original"], "say": t["meaning"]} for t in thoughts
                  if t.get("language") != "english" and DEVANAGARI.search(t["original"]) and english(t["meaning"])]
@@ -145,7 +200,7 @@ def choose(math, mix, vocab, behaviour, events, sentences, tokens, thoughts, llm
     found = detect(math, mix, vocab, behaviour, events, sentences, tokens, settings)
     tried = []
     for kind in [k for k in settings["priority"] if k in found] + ["polish"]:
-        items = build(kind, material, vocab, thoughts, cards.get("bridge"), cards.get("upgraded") or "", transcript, settings)
+        items = build(kind, material, vocab, thoughts, cards.get("bridge"), cards.get("upgraded") or "", transcript, settings, tokens)
         tried.append({"kind": kind, "evidence": found.get(kind, "default"), "offered": bool(items)})
         if items:
             return {"kind": kind, "title": TITLES[kind][0], "title_hi": TITLES[kind][1], "intro": INTROS[kind][0],

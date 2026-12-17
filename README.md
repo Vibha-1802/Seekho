@@ -260,7 +260,8 @@ card replaces the generic next step. The first issue in this order whose thresho
 | Short answer | under 15 words or 10 s of speech | sentence starters for topics she did not cover |
 | Sentence building | under 60% of English sentences finished (2+), or 2+ left unfinished | her own answer as short complete sentences |
 | Pauses | 8+ pauses a minute, 2+ pauses of 2 s, or 4 s before the first word | ideas for what to say next |
-| Repetition | a content word 3+ times, or 2+ restarts | gap-fill with other words that fit (every option is fine) |
+| Said twice in a row | a word or two said again straight away ("I like like dancing") | the sentence said once, from the upgraded answer, with Say it with me. Normal while thinking; nothing is swapped |
+| Same word in separate sentences | a content word used 3+ times, not counting a repeat said straight after itself | the upgraded sentence with that word marked and other words that fit; her own word stays one of the options |
 | Much Hindi | 40%+ Hindi words | her Hindi ideas with their English |
 | Fillers | 6+ per minute | say a sentence, take a quiet breath, say the next |
 

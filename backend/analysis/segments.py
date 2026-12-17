@@ -1,5 +1,7 @@
 """Each card as ordered segments: {text, lang: "hi" | "en", role}. English targets are always "en",
 so they are spoken in an English voice even inside a Hindi explanation."""
+import re
+
 from .guard import unsafe, unsafe_hindi
 
 DEFAULT_HI = {
@@ -16,9 +18,9 @@ def seg(text, lang, role="explanation"):
 def practice_items(card, lang):
     out = [seg(card["intro"] if lang == "en" else card["intro_hi"], lang)]
     for item in card["items"]:
-        if "options" in item:  # gap fill: say the sentence with a new word
-            out.append(seg(item["sentence"].replace("___", item["options"][1] if len(item["options"]) > 1 else item["options"][0]),
-                           "en", "target"))
+        if "options" in item:  # another word that fits: say the sentence with it
+            other = item["options"][1] if len(item["options"]) > 1 else item["word"]
+            out.append(seg(re.sub(rf"\b{re.escape(item['word'])}\b", other, item["sentence"], count=1, flags=re.I), "en", "target"))
         elif "hindi" in item:
             out += [seg(item["hindi"], "hi", "original"), seg(item["say"], "en", "target")]
         elif "then" in item:

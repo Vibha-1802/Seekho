@@ -36,6 +36,13 @@ function startLang(result) {
   return hindi !== null && hindi !== undefined && hindi >= 50 ? 'hi' : 'en';
 }
 
+// The sentence with her often-used word swapped for the chosen one (her own word is always an option).
+function withWord(sentence, word, chosen) {
+  const at = sentence.search(new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'));
+  if (at < 0) return sentence;
+  return <>{sentence.slice(0, at)}<mark>{chosen}</mark>{sentence.slice(at + word.length)}</>;
+}
+
 // One card's segments as text: English targets bold, her own Hindi words exactly as spoken.
 function Segments({ items }) {
   return (
@@ -114,7 +121,7 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
     if (fix) logEvent('strategy_delivered', result.attempt_id, { strategy: 'direct_explanation', concept_id: concept?.id });
     if (cards.bridge) logEvent('strategy_delivered', result.attempt_id, { strategy: 'hindi_to_english_scaffolding' });
     if (practice?.kind === 'sentence_building') logEvent('strategy_delivered', result.attempt_id, { strategy: 'example_based' });
-    if (practice?.kind === 'repetition') logEvent('strategy_delivered', result.attempt_id, { strategy: 'sentence_completion' });
+    if (practice?.kind === 'repetition' || practice?.kind === 'stumbles') logEvent('strategy_delivered', result.attempt_id, { strategy: 'example_based' });
     if (demo !== true && keepRecordings()) saveRecording(result.attempt_id, audioBlob);
     if (invite) loadGame(invite.game_id).catch(() => {}); // content is ready before she taps Play
   }, [result.attempt_id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -277,10 +284,11 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
                 <li key={i}>
                   {item.options ? (
                     <>
-                      <p><strong>{gaps[i] ? item.sentence.replace('___', gaps[i]) : item.sentence}</strong></p>
-                      <div className="actions">
+                      <p><strong>{withWord(item.sentence, item.word, gaps[i] ?? item.word)}</strong></p>
+                      <div className="actions" role="group" aria-label={hindi ? 'और शब्द जो सही बैठते हैं' : 'Other words that fit'}>
                         {item.options.map((o) => (
-                          <button key={o} type="button" className={gaps[i] === o ? 'primary' : 'secondary'} onClick={() => setGaps((g) => ({ ...g, [i]: o }))}>{o}</button>
+                          <button key={o} type="button" className={(gaps[i] ?? item.word) === o ? 'primary' : 'secondary'}
+                            aria-pressed={(gaps[i] ?? item.word) === o} onClick={() => setGaps((g) => ({ ...g, [i]: o }))}>{o}</button>
                         ))}
                       </div>
                       {gaps[i] && gaps[i] !== item.word && <p role="status">{words.fits}</p>}
@@ -290,7 +298,10 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
                   ) : item.then ? (
                     <p><strong>{item.say}</strong> <em>{hindi ? '(साँस)' : '(breath)'}</em> <strong>{item.then}</strong></p>
                   ) : (
-                    <p><strong>{item.say}</strong></p>
+                    <>
+                      <p><strong>{item.say}</strong></p>
+                      {practice.kind === 'stumbles' && i === 0 && demo !== true && <SayItWithMe target={item.say} hindi={hindi} />}
+                    </>
                   )}
                 </li>
               ))}

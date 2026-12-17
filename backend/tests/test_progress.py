@@ -139,14 +139,26 @@ def test_delete_removes_metrics_and_comparisons():
     assert store.delete_learner("one") == 1 and store.history("one") == []
 
 
-def test_practice_gap_fill_for_repetition():
+def test_practice_another_word_for_a_word_used_in_separate_sentences():
     text = "I like books. I like music. I like cricket. I like Jaipur. My name is Asha and I live here."
     r = run(text, {"upgraded_answer": "I like books, music and cricket.",
                    "practice": {"alternatives": [{"word": "like", "options": ["enjoy", "love"]}]}})
     card = r["feedback"]["practice"]
     assert card["kind"] == "repetition" and card["items"][0]["options"] == ["like", "enjoy", "love"]
-    assert "___" in card["items"][0]["sentence"]
+    assert card["items"][0]["sentence"] == "I like books, music and cricket."  # from the upgraded answer, no gap
     assert "'like' × 4" in r["practice_selection"]["detected"]["repetition"]
+    spoken = [s["text"] for s in r["feedback"]["segments"]["en"]["practice"] if s["role"] == "target"]
+    assert spoken == ["I enjoy books, music and cricket."]
+
+
+def test_a_word_said_twice_in_a_row_is_said_once_not_swapped():
+    text = "uh I like like dancing and my name is Asha and I am from Jaipur and I live with my family"
+    r = run(text, {"upgraded_answer": "My name is Asha. I am from Jaipur. I like dancing. I live with my family."})
+    card = r["feedback"]["practice"]
+    assert card["kind"] == "stumbles" and card["items"] == [{"say": "I like dancing."}]
+    assert "repetition" not in r["practice_selection"]["detected"]  # one stumble is not overuse
+    no_upgrade = run(text, {})
+    assert no_upgrade["feedback"]["practice"]["items"][0]["say"].startswith("I like dancing")
 
 
 def test_practice_idea_prompts_for_long_pauses():
