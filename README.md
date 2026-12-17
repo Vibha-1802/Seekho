@@ -270,7 +270,7 @@ sentences) are always `en` segments and are spoken with `language_code: en-IN`, 
 explanation; Hindi parts use `hi-IN`, same Bulbul speaker (per Sarvam's text-to-speech docs). Each segment is
 voiced separately, cached on the server, and played in order with a short pause. If Sarvam fails, the phone's
 voice is used for that segment in its own language, and the browser console says so. "Slow" slows only the
-English targets. "Say it with me" records up to 8 seconds, transcribes with Sarvam and shows what was heard,
+English targets. "Say it with me" records until she presses Stop (30 seconds at most), transcribes with Sarvam and shows what was heard,
 with a gentle message. No scores. Banned words are checked in English and Hindi (गलत, ग़लती, बुरा, असफल …).
 Not built: the optional Romanised line under Hindi text.
 
@@ -280,6 +280,62 @@ has a play button for each kept recording. "Delete my attempt" removes its audio
 "Delete all my recordings" removes all kept audio and every attempt, event and comparison for her.
 
 **Limit:** 30-second answers are noisy. A small change between two attempts may not be real progress.
+
+## Games
+
+After "Get my feedback" the page stays short: one strength, the progress card, and **one** game
+invitation with a line about why it suits her ("Play" or "Maybe later"). "See my full answer" opens the
+upgraded answer on its own screen. Games never appear inside the feedback page and never one after another.
+
+**Choosing (code, `backend/analysis/games.py`, `backend/config/games.json`).** Evidence already computed for
+the attempt is grouped by game. Uncertain evidence (words the engines were unsure of, or a slip she fixed
+herself) is skipped. Up to 3 games are kept; the top one is offered now and the rest wait in the `games`
+table. `rank = 3 × affects_communication + min(count, 3) + seen_before`.
+
+| Game | Chosen when |
+| --- | --- |
+| Pause Architect | a pause of 2 s or more inside a sentence |
+| Thinking Café | 3 or more fillers (transcript, words the LLM marked as fillers in context, or the verbatim pass) |
+| Listening Camera | articulation rate ≥ 220 wpm (**untested threshold**) and an unfinished or restarted sentence |
+| Language Backpack | ideas said in Hindi that have an English meaning |
+| Time Post Office | tense patterns |
+| Family Group Chat | subject-verb agreement patterns |
+| Lost and Found Desk | article or preposition patterns |
+| Movie Director | sentence-structure or incomplete-sentence patterns, or unfinished sentences |
+
+Level is beginner (Hindi hints shown) unless `independent_practice_readiness` is known and at least 0.6.
+
+**When games appear.** Only one invitation is open at a time, for a learner. The next waiting game is
+offered after her next recording or as "A game for you" on Meet your coach. After each recording the choice
+is made again: a waiting game is dropped if she now says that part well, kept if there was no chance to use
+it. The same game is not offered twice in a row when another one qualifies. "Maybe later" keeps it waiting
+and it is not offered again in that browser tab's session. Waiting games survive a reload and are deleted with
+the attempt they came from, and with "Delete all my recordings".
+
+**Content.** `POST /api/games` builds content for the offered game only, from templates using her stored
+words. One small, separate LLM call may add made-up situations or other people (all labelled made-up). The
+guard rejects new names or places, banned words in English or Hindi, and English targets not in Latin
+letters. If the call fails, the templates are used. The browser starts this as soon as feedback arrives.
+
+**Playing.** Every game has the same four steps, one at a time: Notice (her words in the scene), Discover
+(tap or choose), Understand (one short reason, English or Hindi, with Hear it), Say it (record until Stop).
+Hint, Hear it, Try again and Skip are always there; after two tries she is offered "Let's move on". The end
+screen lists what she can now say, then "Record my answer again" or "Done for now". No scores, lives, timers
+or red marks.
+
+**Checking a spoken round** (`POST /api/games/check`, WAV in memory only). The target is read from the server.
+Grammar rounds use `contains()` on the corrected words, so "My father work in a bank" does not pass for
+"father works". The pause game runs voice detection: long pauses must sit at the ends of ideas; short pauses
+never count. Idea rounds need 60% of the content words. Open rounds use a short LLM check, with a phrase
+check as fallback. If nothing was heard, the app says it did not catch that.
+
+**Fillers.** "like", "actually", "basically", "you know" and "matlab" count only when the LLM quotes them as
+fillers and the code agrees ("I like cooking" never counts). A background Sarvam verbatim pass (on by
+default; `FILLER_PASS=0` turns it off) is used only as filler evidence. It costs one more speech-to-text call
+per recording (about Rs 0.25 for 30 seconds) and never changes or delays the shown transcript.
+
+Game rounds, hints and completions are stored apart from attempts, so they never enter the progress
+comparison. `game_completed` is a different event from `exercise_completed`.
 
 ## Privacy and retention
 

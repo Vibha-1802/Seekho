@@ -31,6 +31,7 @@ def pause_list(speech, duration, threshold, tokens, sentences):
             placement = "between_sentences" if prev["i"] in ends else "within_sentence"
         out.append({"start": round(start, 3), "end": round(end, 3), "duration": round(end - start, 3),
                     "previous_word": prev and prev["text"], "next_word": nxt and nxt["text"],
+                    "previous_i": prev and prev["i"],
                     "switch_after": (left["lang"] != right["lang"]) if known else None, "placement": placement})
     return out
 

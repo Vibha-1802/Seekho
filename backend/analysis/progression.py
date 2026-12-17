@@ -6,7 +6,7 @@ STRATEGIES = ["direct_explanation", "guided_hint", "hindi_to_english_scaffolding
               "self_discovery", "example_based", "independent_practice"]
 HINT_LEVELS = ["before_assistance", "minimal_hint", "explanation", "full_answer"]
 EVENT_TYPES = ["strategy_delivered", "hint_requested", "hint_delivered", "retry_offered", "retry_accepted",
-               "retry_declined", "exercise_completed"]
+               "retry_declined", "exercise_completed", "game_hint"]
 MEASURES = ["grammar_improvement", "vocabulary_retention", "independent_correction", "hint_dependency",
             "hindi_to_english_progression", "repeated_learning_gaps", "knowledge_transfer", "meaning_preservation",
             "retry_acceptance", "teaching_effectiveness"]

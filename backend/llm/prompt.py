@@ -14,9 +14,10 @@ Rules:
 - patterns: English only. Hindi is never an error. Accept valid Indian English. Skip anything on tokens marked uncertain, and possible transcription slips. A successful self-correction has no pattern. "original" must be copied exactly from the transcript. Use the same concept_id for the same idea (for example aux_am).
 - thoughts: only what was said. Never invent facts or list topics that are absent.
 - events: only with an exact quote as evidence.
+- A "filler" event is "like", "actually", "basically", "you know" or "matlab" used only to fill time, never with its real meaning ("I like cooking" is not a filler). Quote the word before it together with the filler, e.g. "am like".
 - bridge: one Hindi part copied exactly, with simple English. null if there is no Hindi.
 - one_fix: the single most useful change, or null. Never suggest the same text.
-- upgraded_answer: her own ideas in simple, correct English sentences, about the same length. No new names, places or facts.
+- upgraded_answer: her own ideas in simple, correct English sentences, about the same length. If she said the same thing in Hindi and in English, say it once. Never mention Hindi or English in it. No new names, places or facts.
 - The goal is English. Write strength_line, one_fix.suggested, one_fix.why, upgraded_answer, bridge.english, next_step and next_step_simple in English, in Latin letters, even when the transcript is in Devanagari. Never put Hindi or Devanagari in them.
 - The transcript may write English words in Devanagari (एज = age, इंग्लिश = English). Read them by sound.
 - Speak to her directly as "you". Never write "the learner", "she" or "her".

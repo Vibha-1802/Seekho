@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCoach } from '../context/CoachContext.jsx';
 import data from '../data/characters.json';
-import { deleteEverything, fetchSpeech, logEvent } from '../services/analysis.js';
+import { deleteEverything, fetchSpeech, loadGame, logEvent, setGameStatus } from '../services/analysis.js';
 import {
   deleteAllRecordings, deleteRecording, getRecording, keepRecordings, saveRecording, setKeepRecordings,
 } from '../services/recordings.js';
@@ -78,7 +78,7 @@ function ThenNow({ view, words, attemptId }) {
   return <div className="then-now">{side(words.first, view.then)}{side(words.now, view.now)}</div>;
 }
 
-export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDelete, onDone, onDeleteAll }) {
+export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDelete, onDone, onDeleteAll, onPlay, onFullAnswer, gameState }) {
   const { character, selectedTone, setSelectedTone } = useCoach();
   const [simple, setSimple] = useState(false);
   const [lang, setLang] = useState(() => startLang(result));
@@ -88,6 +88,11 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
   const [showThenNow, setShowThenNow] = useState(false);
   const [keep, setKeep] = useState(keepRecordings);
   const [gaps, setGaps] = useState({});
+  const [later, setLater] = useState(false);
+  const invite = result.games?.invitation;
+  // One calm page: strength, progress and ONE game. Without a game (or if it cannot load), the cards come back.
+  const calm = Boolean(invite) && gameState !== 'failed';
+  const showInvite = calm && !later && gameState !== 'played';
   const player = useRef(null);
   const cards = result.feedback;
   const segs = cards.segments?.[lang] ?? {};
@@ -111,6 +116,7 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
     if (practice?.kind === 'sentence_building') logEvent('strategy_delivered', result.attempt_id, { strategy: 'example_based' });
     if (practice?.kind === 'repetition') logEvent('strategy_delivered', result.attempt_id, { strategy: 'sentence_completion' });
     if (demo !== true && keepRecordings()) saveRecording(result.attempt_id, audioBlob);
+    if (invite) loadGame(invite.game_id).catch(() => {}); // content is ready before she taps Play
   }, [result.attempt_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => { player.current?.stop(); }, []);
@@ -212,7 +218,23 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
         </div>
       )}
 
-      {cards.bridge && (
+      {showInvite && (
+        <div className="fb-card fb-invite">
+          <h2>{hindi ? `आपके लिए एक खेल: ${invite.title_hi}` : `A game for you: ${invite.title}`}</h2>
+          <p>{hindi ? invite.why_hi : invite.why}</p>
+          <div className="actions">
+            <button type="button" className="primary" onClick={() => onPlay(invite.game_id)}>{hindi ? 'खेलें' : 'Play'}</button>
+            <button type="button" className="secondary" onClick={() => { setLater(true); setGameStatus(invite.game_id, 'later'); }}>
+              {hindi ? 'बाद में' : 'Maybe later'}
+            </button>
+          </div>
+        </div>
+      )}
+      {calm && (
+        <button type="button" className="secondary" onClick={onFullAnswer}>{hindi ? 'मेरा पूरा जवाब देखें' : 'See my full answer'}</button>
+      )}
+
+      {!calm && cards.bridge && (
         <div className="fb-card">
           <h2>{words.bridge}</h2>
           <p lang="hi">{cards.bridge.hindi}</p>
@@ -221,7 +243,7 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
         </div>
       )}
 
-      {fix && (
+      {!calm && fix && (
         <div className="fb-card fb-try">
           <h2>{words.tryThis}</h2>
           {hindi ? <Segments items={segs.try_this ?? []} /> : (
@@ -235,7 +257,7 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
         </div>
       )}
 
-      {cards.upgraded && (
+      {!calm && cards.upgraded && (
         <div className="fb-card">
           <h2>{words.upgraded}</h2>
           <p><strong>{cards.upgraded}</strong></p>
@@ -244,6 +266,7 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
         </div>
       )}
 
+      {!calm && (
       <div className="fb-card">
         <h2>{practice ? (hindi ? practice.title_hi : practice.title) : words.next}</h2>
         {practice ? (
@@ -278,6 +301,7 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
         )}
         <div className="actions"><HearButton card="practice" /></div>
       </div>
+      )}
       {voiceNote && <p role="status">{voiceNote}</p>}
       <p>{voiced.closer}</p>
 

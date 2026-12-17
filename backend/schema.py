@@ -34,3 +34,4 @@ class AnalysisResponse(BaseModel):
     tokens: list
     progress_comparison: dict = {}
     practice_selection: dict = {}
+    games: dict = {}

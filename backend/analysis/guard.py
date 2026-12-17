@@ -95,6 +95,25 @@ def not_english(text):
     return bool(text) and bool(DEVANAGARI.search(text))
 
 
+LANGUAGE_NOTE = re.compile(r"\s*\b(in|into)\s+(hindi|english|hinglish)\b", re.I)
+
+
+def one_of_each(text):
+    """Drops sentences that only repeat an earlier one, e.g. a fact she said in Hindi and in English
+    ("My name is Vibha. My name is Vibha in Hindi."). Returns the text and what was dropped."""
+    kept, seen, dropped = [], set(), []
+    for sentence in re.split(r"(?<=[.!?])\s+", (text or "").strip()):
+        if not sentence:
+            continue
+        key = " ".join(re.findall(r"[a-z0-9']+", LANGUAGE_NOTE.sub("", sentence).lower()))
+        if key and key in seen:
+            dropped.append(sentence)
+            continue
+        seen.add(key)
+        kept.append(sentence)
+    return " ".join(kept), dropped
+
+
 def learner_text(analysis):
     """Every LLM field the learner may see."""
     fix = analysis.get("one_fix") or {}
@@ -122,7 +141,10 @@ def apply(analysis, tokens, transcript):
         log.append({"target": "bridge", "action": "dropped",
                     "reason": "Hindi not in transcript, English part not in English, or banned wording"})
         out["bridge"] = None
-    upgraded = analysis.get("upgraded_answer", "")
+    upgraded, repeats = one_of_each(analysis.get("upgraded_answer", ""))
+    if repeats:
+        log.append({"target": "upgraded_answer", "action": "removed repeated sentences", "reason": " | ".join(repeats)})
+        out["upgraded_answer"] = upgraded
     added = new_names(upgraded, transcript) if upgraded else []
     if added or unsafe(upgraded, transcript) or not_english(upgraded):
         log.append({"target": "upgraded_answer", "action": "removed",

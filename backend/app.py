@@ -17,12 +17,14 @@ from fastapi.staticfiles import StaticFiles
 
 from . import audio
 from .analysis.nlp import english_model
+from .analysis import games
 from .analysis.orchestrator import analyse
 from .analysis.progression import EVENT_TYPES, compute
 from .llm.providers import available as llm_available
 from .schema import AnalysisResponse
 from .settings import ROOT, config, load_env
 from .storage import Store
+from .text import describe
 from .transcription import providers as stt
 from .transcription.pipeline import transcribe_recording
 from .transcription.reconcile import align, reconcile, to_tokens
@@ -157,7 +159,15 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
             cache=cache, session=session,
             config=json.dumps([cross_check, language, mode, backend, env.get("WHISPER_MODEL"), env.get("WHISPER_LANGUAGE")]))
         records[result["recording_id"]] = {"transcription": result, "wav": body, "session": session, "at": time.time()}
+        if not cross_check and key and env.get("FILLER_PASS", "1") != "0" and result.get("status") == "ok":
+            # Filler evidence only: runs after the reply, never changes or delays the shown transcript.
+            records[result["recording_id"]]["verbatim_task"] = asyncio.create_task(verbatim_fillers(body))
         return result
+
+    async def verbatim_fillers(wav):
+        out = await stt.sarvam_engine(key, language, "verbatim", client)(wav)
+        words = [w for w in (out.get("text") or "").split() if describe(w)["filler"]]
+        return {"count": len(words), "words": words[:12]}
 
     @app.delete("/reconcile", status_code=204)
     async def forget(request: Request):
@@ -193,13 +203,100 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
             record = records.get(body.get("recording_id"))
             if not record or record["session"] != clean_id(request.headers.get("x-session-id")):
                 raise HTTPException(404, "This recording is no longer here. Please record again.")
+        task = record.pop("verbatim_task", None)
+        if task:
+            try:
+                record["verbatim"] = await asyncio.wait_for(asyncio.shield(task), 3)
+            except Exception as problem:
+                record["verbatim_reason"] = f"verbatim pass not ready or failed: {str(problem)[:80] or 'timeout'}"
         choice = body.get("provider") or "auto"
         result = await analyse(record, store, learner, providers, answers=body.get("answers"),
                                confirmed=body.get("confirmed_transcript"), choice=choice,
                                exercise=clean_id(body.get("exercise_id") or "tell-me-about-yourself"),
                                character=clean_id(body.get("character_id") or "") or None,
-                               tone=clean_id(body.get("tone") or "") or None)
+                               tone=clean_id(body.get("tone") or "") or None,
+                               session=clean_id(request.headers.get("x-session-id")))
         return AnalysisResponse(**result).model_dump()
+
+    # ------------------------------------------------------------ games
+
+    def owners_of(request):
+        learner = learner_of(request)
+        return [learner] + [f"demo-{name}-{learner}"[:64] for name in ("asha", "priya")]
+
+    def owned_game(request, game_id):
+        for owner in owners_of(request):
+            row = store.game(clean_id(game_id or ""), owner)
+            if row:
+                return row, owner
+        raise HTTPException(404, "No such game")
+
+    @app.get("/api/games/next")
+    async def next_game(request: Request):
+        """The one invitation for the Meet your coach screen, or null."""
+        guard_origin(request)
+        row = games.choose_offer(store, learner_of(request), clean_id(request.headers.get("x-session-id")))
+        return {"invitation": games.invitation(row) if row else None}
+
+    @app.post("/api/games")
+    async def game_content(request: Request):
+        """Content for one offered game of a stored attempt. Built once, then reused."""
+        guard_origin(request)
+        body = await request.json()
+        row, owner = owned_game(request, body.get("game_id"))
+        if not row["content"]:
+            attempt = store.attempt(row["attempt"], owner) or {}
+            transcript = attempt.get("confirmed_transcript") or attempt.get("reconciled_transcript") or ""
+            content = await games.build_content(row["game"], row["source"], row["level"], transcript, providers)
+            store.update_game(row["id"], owner, content=content)
+            row = store.game(row["id"], owner)
+        return {"game_id": row["id"], "status": row["status"], **row["content"]}
+
+    @app.post("/api/games/{game_id}/status", status_code=204)
+    async def game_status(game_id: str, request: Request):
+        """later (Maybe later, not offered again this session) | playing | done | skipped."""
+        guard_origin(request)
+        body = await request.json()
+        status = body.get("status")
+        if status not in ("later", "playing", "done", "skipped"):
+            raise HTTPException(400, "status must be later, playing, done or skipped")
+        row, owner = owned_game(request, game_id)
+        store.update_game(row["id"], owner, status=status, session=clean_id(request.headers.get("x-session-id")))
+        kind = {"done": "game_completed", "skipped": "game_skipped", "playing": "game_started"}.get(status)
+        if kind:  # separate from exercise_completed, which is the main answer
+            store.add_event(owner, row["attempt"], kind, {"strategy": row["game"]})
+        return Response(status_code=204)
+
+    @app.post("/api/games/check")
+    async def game_check(request: Request, game_id: str, round: int, step: str = ""):
+        """One spoken round. The target is read from the stored game, never from the browser. Audio stays in memory."""
+        body = await wav_body(request)
+        row, owner = owned_game(request, game_id)
+        content = row["content"]
+        if not content or not 0 <= round < len(content["rounds"]):
+            raise HTTPException(404, "No such round")
+        r = games.round_target(content, round, int(step) if step.isdigit() else step or None)
+        heard, words, speech = "", [], None
+        try:
+            out = await stt.sarvam_engine(key, language, "codemix", client)(body) if key else None
+            heard, words = (out or {}).get("text") or "", (out or {}).get("words") or []
+        except Exception as problem:
+            print(f"game transcription failed: {problem}")
+        if r["check"] == "pause":
+            try:
+                speech = await asyncio.to_thread(audio.speech_intervals, audio.decode(body), config("thresholds"))
+            except Exception as problem:
+                print(f"voice detection failed: {problem}")
+        result = games.check(r, heard, words, speech, config("games")["long_pause_s"])
+        if r["check"] == "open" and result["caught"]:
+            judged = await games.llm_open_check(providers, r.get("prompt_en") or r["target"], heard)
+            if judged is not None:
+                result.update(ok=judged and games.latin(heard), detail={**result["detail"], "llm_check": judged})
+        result["message"], result["message_hi"] = games.message(result, r)
+        rounds = row["rounds"] or []
+        rounds.append({"round": round, "step": step, "ok": result["ok"], "heard": heard, "at": time.time()})
+        store.update_game(row["id"], owner, rounds=rounds[-40:])
+        return result
 
     @app.get("/api/attempts/{attempt_id}")
     async def get_attempt(attempt_id: str, request: Request):
@@ -256,9 +353,23 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
         learner = learner_of(request)
         owners = [learner] + [f"demo-{name}-{learner}"[:64] for name in ("asha", "priya")]
         attempt = next((a for a in (store.attempt(body.get("attempt_id"), o) for o in owners) if a), None)
-        if not attempt:
+        if not attempt and not body.get("game_id"):
             raise HTTPException(404, "Nothing to read aloud")
-        if body.get("card"):
+        if body.get("game_id"):
+            row, _ = owned_game(request, body["game_id"])
+            rounds = (row["content"] or {}).get("rounds", [])
+            index = body.get("round")
+            if not isinstance(index, int) or not 0 <= index < len(rounds):
+                raise HTTPException(404, "Nothing to read aloud")
+            step = str(body.get("step") or "")
+            r = games.round_target(row["content"], index, int(step) if step.isdigit() else step or None)
+            part = body.get("part")
+            text = {"target": r.get("target"), "reason": r.get("reason_hi") if body.get("lang") == "hi" else r.get("reason_en"),
+                    "question": r.get("question")}.get(part)
+            lang = "hi" if part == "reason" and body.get("lang") == "hi" else "en"
+            slow = body.get("speed") == "slow" and part == "target"
+            attempt = {"feedback": {}}
+        elif body.get("card"):
             items = (attempt["feedback"].get("segments") or {}).get(body.get("lang"), {}).get(body["card"], [])
             index = body.get("index")
             if not isinstance(index, int) or not 0 <= index < len(items):

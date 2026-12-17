@@ -1,0 +1,273 @@
+"""Game selection, content, checking, pending games and storage."""
+import asyncio
+import json
+
+from fastapi.testclient import TestClient
+
+from backend.analysis import games
+from backend.analysis.compare import contains
+from backend.app import create_app
+from backend.storage import Store
+
+from .helpers import FakeLLM, run, wav
+
+SVA = {"category": "subject_verb_agreement", "concept_id": "sva_3rd", "original": "My father work in a bank",
+       "suggested": "My father works in a bank", "explanation": "With he or she, add s: works."}
+TENSE = {"category": "tense", "concept_id": "past_go", "original": "Yesterday I go to college",
+         "suggested": "Yesterday I went to college", "explanation": "Yesterday is in the past: went."}
+PREP = {"category": "prepositions", "concept_id": "live_in", "original": "I live Gujarat", "suggested": "I live in Gujarat",
+        "explanation": "Use in before a place."}
+TEXT = "My father work in a bank. Yesterday I go to college. I live Gujarat. मुझे cooking पसंद है"
+THOUGHT = {"topic": "interests", "original": "मुझे cooking पसंद है", "meaning": "I like cooking", "language": "hindi"}
+
+
+def analysed(store=None, learner="one", text=TEXT, patterns=(SVA, TENSE, PREP), thoughts=(THOUGHT,), session="s1", **llm):
+    return run(text, {"patterns": list(patterns), "thoughts": list(thoughts), **llm}, store=store or Store(":memory:"),
+               learner=learner, session=session)
+
+
+def test_selection_groups_by_game_and_ranks():
+    r = analysed()
+    chosen = [g["game"] for g in r["games"]["selected"]]
+    assert len(chosen) == 3 and set(chosen) <= {"family_group_chat", "time_post_office", "lost_and_found", "language_backpack"}
+    top = r["games"]["selected"][0]
+    assert top["rank"] == 3 * top["affects_communication"] + min(top["count"], 3) + top["seen_before"]
+    assert r["games"]["level"] == "beginner"
+
+
+def test_uncertain_evidence_is_skipped():
+    found, skipped = games.find({"pauses": []}, [], [], [], [{
+        "id": "x", "category": "tense", "count": 1, "uncertainty": True, "status": "unresolved", "occurrences": []}],
+        [], None, None, games.config("games"), False)
+    assert "time_post_office" not in found and skipped[0]["game"] == "time_post_office"
+
+
+def test_pause_architect_needs_a_long_pause_inside_a_sentence():
+    tokens = [{"i": i, "text": w, "filler": False, "uncertain": False} for i, w in enumerate("I am studying computer science".split())]
+    math = {"pauses": [{"previous_i": 2, "duration": 4.0, "placement": "within_sentence"}]}
+    found, _ = games.find(math, tokens, [{"start": 0, "end": 4}], [], [], [], None, None, games.config("games"), True)
+    words = found["pause_architect"]["source"]["words"]
+    assert words[2]["gap_after_s"] == 4.0 and found["pause_architect"]["source"]["rest_after"] == [4]
+    short = {"pauses": [{"previous_i": 2, "duration": 0.8, "placement": "within_sentence"}]}
+    assert "pause_architect" not in games.find(short, tokens, [{"start": 0, "end": 4}], [], [], [], None, None,
+                                                games.config("games"), True)[0]
+
+
+def test_listening_camera_needs_fast_speech_and_another_sign():
+    thoughts = [{"topic": "name", "meaning": "My name is Priya", "original": "x"},
+                {"topic": "hometown", "meaning": "I live in Gujarat", "original": "y"}]
+    fast = {"pauses": [], "metrics": {"articulation_rate": {"value": 260}}}
+    s = games.config("games")
+    assert "listening_camera" not in games.find(fast, [], [], [], [], thoughts, None, None, s, True)[0]
+    found = games.find(fast, [], [{"start": 0, "end": 1, "kind": "abandoned"}], [], [], thoughts, None, None, s, True)[0]
+    assert "listening_camera" in found
+
+
+def test_only_one_invitation_and_no_repeat_and_later_and_reload(tmp_path):
+    db = str(tmp_path / "g.db")
+    first = analysed(Store(db))
+    invite = first["games"]["invitation"]
+    rows = Store(db).games("one")
+    assert sum(g["status"] == "offered" for g in rows) == 1 and len(rows) == 3
+    # Pending games survive a reload (a new Store on the same file) and belong to that learner only.
+    assert len(Store(db).games("one", ("pending",))) == 2 and Store(db).games("someone-else") == []
+    # Maybe later: not offered again in the same session.
+    store = Store(db)
+    store.update_game(invite["game_id"], "one", status="later", session="s1")
+    again = games.choose_offer(store, "one", "s1")
+    assert again["id"] != invite["game_id"] and again["game"] != invite["game"]
+    assert sum(g["status"] == "offered" for g in store.games("one")) == 1
+    # A new session may offer it again later.
+    assert games.choose_offer(store, "one", "s2") is not None
+
+
+def test_same_game_not_offered_twice_in_a_row_when_another_qualifies():
+    store = Store(":memory:")
+    a = analysed(store)["games"]["invitation"]["game"]
+    b = analysed(store)["games"]["invitation"]["game"]
+    assert a != b
+    only = Store(":memory:")
+    x = analysed(only, patterns=(SVA,), thoughts=())["games"]["invitation"]["game"]
+    y = analysed(only, patterns=(SVA,), thoughts=())["games"]["invitation"]
+    assert x == y["game"] == "family_group_chat"  # only one qualifies: reused with new content
+    assert sum(g["status"] in ("offered", "pending") for g in only.games("one")) == 1
+
+
+def test_said_well_drops_a_pending_game_and_no_chance_keeps_it():
+    store = Store(":memory:")
+    analysed(store, patterns=(SVA, TENSE), thoughts=())
+    pending = {g["game"] for g in store.games("one", ("pending", "offered"))}
+    assert pending == {"family_group_chat", "time_post_office"}
+    out = analysed(store, text="My father works in a bank. I like tea", patterns=(), thoughts=())
+    plan = {p["game"]: p["action"] for p in out["games"]["plan"]}
+    assert plan["family_group_chat"].startswith("dropped") and plan["time_post_office"].startswith("kept")
+
+
+def test_deleting_an_attempt_removes_its_games_and_rounds_never_touch_history():
+    store = Store(":memory:")
+    r = analysed(store)
+    before = json.dumps(store.history("one"), sort_keys=True)
+    gid = r["games"]["invitation"]["game_id"]
+    store.update_game(gid, "one", rounds=[{"round": 0, "ok": True}], content={"rounds": []})
+    assert json.dumps(store.history("one"), sort_keys=True) == before
+    store.delete_attempt(r["attempt_id"], "one")
+    assert store.games("one") == []
+    analysed(store)
+    assert store.delete_learner("one") == 1 and store.games("one") == []
+
+
+def test_templates_work_for_every_game_without_the_llm():
+    sources = {
+        "family_group_chat": {"items": [{**SVA}]}, "time_post_office": {"items": [{**TENSE}]},
+        "lost_and_found": {"items": [{**PREP}]},
+        "movie_director": {"items": [{"concept_id": "wo", "category": "sentence_structure", "original": "I English learning am",
+                                      "suggested": "I am learning English.", "explanation": "x"}]},
+        "language_backpack": {"items": [{"hindi": "मुझे cooking पसंद है", "english": "I like cooking", "topic": "interests"}]},
+        "pause_architect": {"words": [{"text": w, "i": i} for i, w in enumerate("I am studying computer science".split())],
+                            "rest_after": [4]},
+        "thinking_cafe": {"with_fillers": "umm I am like studying", "clean": "I am studying", "fillers": ["umm", "like"],
+                          "topic": "education"},
+        "listening_camera": {"ideas": [{"topic": "name", "say": "My name is Priya"}, {"topic": "hometown", "say": "I live in Gujarat"}]},
+    }
+    for game, source in sources.items():
+        c = asyncio.run(games.build_content(game, source, "beginner", TEXT, {}))
+        assert c["rounds"] and c["source"] == "templates", game
+        text = json.dumps(c, ensure_ascii=False).lower()
+        assert not any(w in text for w in (" wrong", "mistake", " error", " bad ", "गलत")), game
+        for r in c["rounds"]:
+            assert r["target"] and r["hint_en"] and r["reason_en"] and r["reason_hi"], game
+    lost = asyncio.run(games.build_content("lost_and_found", sources["lost_and_found"], "beginner", TEXT, {}))
+    assert lost["rounds"][0]["scene"] == "map" and lost["rounds"][0]["little_word"] == "in"
+    post = asyncio.run(games.build_content("time_post_office", sources["time_post_office"], "beginner", TEXT, {}))
+    assert post["rounds"][0]["time"] == "past" and post["rounds"][0]["options"][0] == "went"
+    director = asyncio.run(games.build_content("movie_director", sources["movie_director"], "beginner", TEXT, {}))
+    assert director["rounds"][0]["roles"] == {"who": "I", "doing": "am learning", "what": "English"}
+
+
+def test_llm_extras_are_guarded_and_failure_falls_back():
+    source = {"items": [{"hindi": "मुझे cooking पसंद है", "english": "I like cooking", "topic": "interests"}]}
+    good = FakeLLM({"expressions": ["I enjoy …"], "situations": [{"question": "What do you enjoy on Sundays?",
+                                                                  "target": "I enjoy reading on Sundays."}]})
+    c = asyncio.run(games.build_content("language_backpack", source, "beginner", TEXT, {"f": good}))
+    assert c["rounds"][0]["expression"] == "I enjoy …" and c["rounds"][0]["situation"]["focus"] == "I enjoy"
+    bad = FakeLLM({"expressions": ["मुझे पसंद है"], "situations": [{"question": "That was a mistake", "target": "x"}]})
+    c = asyncio.run(games.build_content("language_backpack", source, "beginner", TEXT, {"f": bad}))
+    assert c["rounds"][0]["expression"] == "I like cooking" and "situation" not in c["rounds"][0]
+    assert {g["target"] for g in c["guard_log"]} == {"expression", "situation"}
+    down = FakeLLM(RuntimeError("down"))
+    c = asyncio.run(games.build_content("language_backpack", source, "beginner", TEXT, {"f": down}))
+    assert c["source"] == "templates" and c["guard_log"][0]["action"] == "fallback to templates"
+    chat = FakeLLM({"turns": [{"speaker": "Riya", "question": "And your parents?", "target": "My parents work in a bank.",
+                               "other": "My parents works in a bank."}]})
+    c = asyncio.run(games.build_content("family_group_chat", {"items": [SVA]}, "beginner", TEXT, {"f": chat}))
+    assert c["rounds"][0]["more"][0]["speaker"] == "Riya (made-up)"
+
+
+def test_father_work_does_not_pass_for_father_works():
+    c = games.template("family_group_chat", {"items": [SVA]}, "beginner", TEXT)
+    r = c["rounds"][0]
+    assert r["focus"] == "father works"
+    assert not games.check(r, "My father work in a bank")["ok"]
+    assert games.check(r, "my father works in a bank")["ok"]
+    assert not contains("My father work in a bank", "father works")
+
+
+def test_pause_check_praises_pauses_between_ideas_only():
+    r = games.template("pause_architect", {"words": [{"text": w, "i": i} for i, w in enumerate(
+        "I study science and I like music".split())], "rest_after": [2, 6]}, "beginner", "")["rounds"][0]
+    words = [{"word": w, "startMs": i * 400, "endMs": i * 400 + 300} for i, w in enumerate("I study science and I like music".split())]
+    between = games.check(r, "I study science and I like music", words, [(0, 1.1), (3.5, 5.0)])
+    assert between["ok"] and between["detail"]["pauses"][0]["between_ideas"]
+    assert games.message(between, r)[0].startswith("Lovely! You paused between ideas")
+    inside = games.check(r, "I study science and I like music", words, [(0, 0.3), (3.0, 5.0)])
+    assert not inside["ok"] and "resting only where an idea ends" in games.message(inside, r)[0]
+    short = games.check(r, "I study science and I like music", words, [(0, 0.3), (0.9, 5.0)])
+    assert short["ok"]  # short pauses never count against her
+
+
+def test_not_caught_says_so():
+    r = games.template("family_group_chat", {"items": [SVA]}, "beginner", TEXT)["rounds"][0]
+    out = games.check(r, "")
+    assert not out["caught"] and games.message(out, r)[0].startswith("I didn't catch that")
+
+
+def test_filler_context_like_cooking_is_not_a_filler():
+    text = "I like cooking and I am like very happy"
+    r = run(text, {"events": [{"type": "filler", "quote": "I like"}, {"type": "filler", "quote": "am like"}]})
+    m = r["mathematical_speech_analysis"]["metrics"]
+    assert m["context_fillers"]["value"] == 1 and m["filled_pauses"]["value"] == 1
+    assert m["context_fillers"]["working"] == "like"
+
+
+def api(transcript="My father works in a bank", llm=None):
+    """The first speech-to-text call is the recording; later ones are game rounds."""
+    said = ["My father work in a bank"]
+
+    class Reply:
+        status_code, text = 200, ""
+
+        def __init__(self, text):
+            self.said = text
+
+        def json(self):
+            return {"transcript": self.said, "words": [], "audios": ["aGk="]}
+
+    class Http:
+        async def post(self, url, **kw):
+            return Reply(said.pop(0) if said else transcript)
+
+    store = Store(":memory:")
+    app = create_app(env={"SARVAM_API_KEY": "k", "WHISPER_OFF": "1", "FILLER_PASS": "0"}, client=Http(), store=store,
+                     llm={"f": llm or FakeLLM({"patterns": [SVA], "thoughts": []})})
+    return TestClient(app), store
+
+
+def test_game_api_ownership_content_check_and_demo():
+    client, store = api()
+    me = {"x-session-id": "s1", "x-learner-id": "l1"}
+    rid = client.post("/reconcile", content=wav(), headers={**me, "content-type": "audio/wav"}).json()["recording_id"]
+    out = client.post("/api/analyse", json={"recording_id": rid}, headers=me).json()
+    invite = out["games"]["invitation"]
+    assert invite["game"] == "family_group_chat"
+    other = {"x-session-id": "s9", "x-learner-id": "l9"}
+    assert client.post("/api/games", json={"game_id": invite["game_id"]}, headers=other).status_code == 404
+    content = client.post("/api/games", json={"game_id": invite["game_id"]}, headers=me).json()
+    assert content["rounds"][0]["target"] == "My father works in a bank"
+    check = client.post(f"/api/games/check?game_id={invite['game_id']}&round=0", content=wav(),
+                        headers={**me, "content-type": "audio/wav"}).json()
+    assert check["ok"] and check["message"].startswith("Lovely")
+    assert client.post(f"/api/games/check?game_id={invite['game_id']}&round=0", content=wav(),
+                       headers={**other, "content-type": "audio/wav"}).status_code == 404
+    assert client.post(f"/api/games/{invite['game_id']}/status", json={"status": "done"}, headers=me).status_code == 204
+    kinds = [e["type"] for e in store.events("l1")]
+    assert "game_completed" in kinds and "exercise_completed" not in kinds
+    assert len(store.history("l1")) == 1
+    # Typed demos get games too, under the demo learner.
+    demo = client.post("/api/analyse", json={"demo_id": "beginner-1"}, headers=me).json()
+    if demo["games"]["invitation"]:
+        assert client.post("/api/games", json={"game_id": demo["games"]["invitation"]["game_id"]}, headers=me).status_code == 200
+
+
+def test_game_check_with_the_older_form_says_kindly():
+    client, _ = api(transcript="My father work in a bank")
+    me = {"x-session-id": "s1", "x-learner-id": "l1"}
+    rid = client.post("/reconcile", content=wav(), headers={**me, "content-type": "audio/wav"}).json()["recording_id"]
+    gid = client.post("/api/analyse", json={"recording_id": rid}, headers=me).json()["games"]["invitation"]["game_id"]
+    client.post("/api/games", json={"game_id": gid}, headers=me)
+    check = client.post(f"/api/games/check?game_id={gid}&round=0", content=wav(), headers={**me, "content-type": "audio/wav"}).json()
+    assert not check["ok"] and check["message"].startswith("Nice try")
+    assert client.get("/api/games/next", headers={**me, "x-session-id": "s2"}).json()["invitation"]["game_id"] == gid
+
+
+def test_verbatim_filler_evidence_never_changes_the_shown_counts():
+    from backend.analysis.orchestrator import analyse
+    from backend.app import text_transcription
+    from .helpers import labels
+    text = "I am from Jaipur and I like reading books with my friends"
+    record = {"transcription": text_transcription(text, "r"), "wav": None,
+              "verbatim": {"count": 4, "words": ["um", "uh", "um", "hmm"]}}
+    out = asyncio.run(analyse(record, Store(":memory:"), "v", {"f": FakeLLM({"token_labels": labels(text)})}))
+    m = out["mathematical_speech_analysis"]["metrics"]
+    assert m["filler_evidence_verbatim"]["value"] == 4 and m["filled_pauses"]["value"] == 0
+    assert out["transcription_metadata"]["transcript_used"] == text
+    assert "thinking_cafe" in [g["game"] for g in out["games"]["all"]]  # used as evidence for the game

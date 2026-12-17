@@ -5,8 +5,6 @@ import { joinPcm, pcmToWav } from '../services/audio/wav.js';
 import { postAudio } from '../services/transcription/api.js';
 import { saidIt } from '../utils/voice.js';
 
-const LIMIT_MS = 8000;
-
 export default function SayItWithMe({ target, hindi, onListen }) {
   const [state, setState] = useState('idle'); // idle | listening | recording | checking | done
   const [heard, setHeard] = useState('');
@@ -16,7 +14,6 @@ export default function SayItWithMe({ target, hindi, onListen }) {
     const current = rec.current;
     if (!current) return;
     rec.current = null;
-    clearTimeout(current.timer);
     setState('checking');
     await current.recorder.stop();
     try {
@@ -36,7 +33,8 @@ export default function SayItWithMe({ target, hindi, onListen }) {
     const chunks = [];
     try {
       const recorder = await createRecorder({ onChunk: (c) => chunks.push(c), onLimit: () => stop() });
-      rec.current = { recorder, chunks, timer: setTimeout(stop, LIMIT_MS) };
+      // Listens until she presses Stop (the recorder's own 30-second limit is the only cut-off).
+      rec.current = { recorder, chunks };
       setState('recording');
     } catch {
       setState('idle');
@@ -47,14 +45,16 @@ export default function SayItWithMe({ target, hindi, onListen }) {
   return (
     <div className="say-with-me">
       {state === 'recording'
-        ? <button type="button" className="primary" onClick={stop}>{hindi ? 'हो गया' : 'Done'}</button>
+        ? <button type="button" className="primary" onClick={stop}>{hindi ? 'रोकें' : 'Stop'}</button>
         : (
           <button type="button" className="secondary" onClick={start} disabled={state === 'listening' || state === 'checking'}>
             {state === 'listening' ? (hindi ? 'सुनिए…' : 'Listen…') : state === 'checking' ? (hindi ? 'सुन रही हूँ…' : 'Checking…')
               : (hindi ? 'मेरे साथ बोलिए' : 'Say it with me')}
           </button>
         )}
-      {state === 'recording' && <p role="status">{hindi ? 'अब आप बोलिए…' : 'Your turn, say it now…'}</p>}
+      {state === 'recording' && (
+        <p role="status">{hindi ? 'अब आप बोलिए। पूरा होने पर "रोकें" दबाएँ।' : 'Your turn. Say it, then press Stop when you finish.'}</p>
+      )}
       {state === 'done' && (
         <p role="status">
           {matched

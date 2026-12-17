@@ -11,6 +11,8 @@ import { analyseAttempt, deleteAttempt } from '../services/analysis.js';
 import demos from '../data/demoTranscripts.json';
 import Dashboard from './Dashboard.jsx';
 import FeedbackCards from './FeedbackCards.jsx';
+import FullAnswer from './FullAnswer.jsx';
+import GameShell from '../games/GameShell.jsx';
 import DebugPanel from './DebugPanel.jsx';
 import RecordPrompt from './RecordPrompt.jsx';
 import RecordingScreen from './RecordingScreen.jsx';
@@ -33,6 +35,8 @@ export default function SpeakFlow({ onBack, onBusy }) {
   const [transcripts, setTranscripts] = useState([]);
   const [audioUrl, setAudioUrl] = useState('');
   const [audioBlob, setAudioBlob] = useState(null);
+  const [gameId, setGameId] = useState(null);
+  const [gameState, setGameState] = useState(null); // null | played | failed
   const { character, selectedTone } = useCoach();
   const who = { character_id: character.id, tone: selectedTone };
   const [retrying, setRetrying] = useState(false);
@@ -72,7 +76,7 @@ export default function SpeakFlow({ onBack, onBusy }) {
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
 
   useEffect(() => {
-    onBusy(stage === 'starting' || stage === 'recording' || stage === 'finishing');
+    onBusy(stage === 'starting' || stage === 'recording' || stage === 'finishing' || stage === 'game');
     return () => onBusy(false);
   }, [stage, onBusy]);
 
@@ -207,6 +211,8 @@ export default function SpeakFlow({ onBack, onBusy }) {
 
   function reset(message) {
     dropEarly();
+    setGameId(null);
+    setGameState(null);
     setAnalysis(null);
     setAnswers({});
     setFeedbackError('');
@@ -244,6 +250,9 @@ export default function SpeakFlow({ onBack, onBusy }) {
           result={analysis.result}
           demo={analysis.demo}
           audioBlob={audioBlob}
+          gameState={gameState}
+          onPlay={(id) => { setGameId(id); setStage('game'); }}
+          onFullAnswer={() => setStage('answer')}
           onDeleteAll={() => { forgetRecording(); reset('All your recordings and attempts are deleted.'); }}
           onAgain={() => reset('')}
           onDone={() => (analysis.demo === true ? reset('') : onBack())}
@@ -252,6 +261,16 @@ export default function SpeakFlow({ onBack, onBusy }) {
             forgetRecording();
             reset('Your attempt is deleted.');
           }}
+        />
+      )}
+      {stage === 'answer' && (
+        <FullAnswer result={analysis.result} demo={analysis.demo} onBack={() => setStage('feedback')} />
+      )}
+      {stage === 'game' && (
+        <GameShell
+          gameId={gameId}
+          onRecordAgain={() => reset('')}
+          onClose={(outcome) => { setGameState(outcome === 'failed' ? 'failed' : 'played'); setStage('feedback'); }}
         />
       )}
       {recording && (
@@ -288,8 +307,8 @@ export default function SpeakFlow({ onBack, onBusy }) {
             : undefined}
         />
       )}
-      {debugEnabled() && analysis && <Dashboard result={analysis.result} />}
-      {debugEnabled() && (
+      {debugEnabled() && analysis && stage !== 'game' && <Dashboard result={analysis.result} />}
+      {debugEnabled() && stage !== 'game' && (
         <label className="debug">
           Feedback model{' '}
           <select value={provider} onChange={(e) => setProvider(e.target.value)}>
@@ -297,7 +316,7 @@ export default function SpeakFlow({ onBack, onBusy }) {
           </select>
         </label>
       )}
-      {debugEnabled() && (
+      {debugEnabled() && stage !== 'game' && (
         <DebugPanel
           mode={mode}
           onMode={(m) => { saveMode(m); setMode(m); }}

@@ -7,6 +7,7 @@ import CharacterPicker from './components/CharacterPicker.jsx';
 import ChatPreview from './components/ChatPreview.jsx';
 import MeetCoach from './components/MeetCoach.jsx';
 import SpeakFlow from './components/SpeakFlow.jsx';
+import GameShell from './games/GameShell.jsx';
 
 const WIDE = '(min-width: 48rem)';
 const subscribe = (notify) => {
@@ -18,7 +19,8 @@ const subscribe = (notify) => {
 export default function App() {
   const wide = useSyncExternalStore(subscribe, () => window.matchMedia(WIDE).matches);
   const [view, setView] = useState('pick');
-  const [busy, setBusy] = useState(false); // recording: hide the navigation
+  const [busy, setBusy] = useState(false); // recording or playing: hide the navigation
+  const [gameId, setGameId] = useState(null); // a game opened from "A game for you" on Meet your coach
   const { selectedCharacter, selectedTone, character } = useCoach();
 
   useEffect(() => stopSpeaking, [view, selectedCharacter, selectedTone]);
@@ -27,12 +29,20 @@ export default function App() {
   }, [view]);
 
   // Phase 2: picking a coach leads to "Meet your coach", then the speaking flow.
+  if (view === 'game') {
+    return (
+      <main className="focus">
+        <GameShell gameId={gameId} onClose={() => setView('meet')} onRecordAgain={() => setView('speak')} />
+      </main>
+    );
+  }
+
   if (view === 'meet' || view === 'speak') {
     return (
       <>
         <main className="focus">
           {view === 'meet'
-            ? <MeetCoach onStart={() => setView('speak')} onBack={() => setView('pick')} />
+            ? <MeetCoach onStart={() => setView('speak')} onBack={() => setView('pick')} onPlayGame={(id) => { setGameId(id); setView('game'); }} />
             : <SpeakFlow key={selectedCharacter} onBack={() => setView('meet')} onBusy={setBusy} />}
         </main>
         {!wide && !busy && <BottomNav view={view === 'meet' ? 'pick' : view} onChange={setView} />}

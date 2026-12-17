@@ -135,3 +135,21 @@ docs do not list it). Node server not deleted: parity on a real recording has no
 | Developer tabs: Progress comparison, Practice | Done | | browser check | |
 | LLM rewording of claims | Not built | | | templates used instead, so no claim can be added |
 | Romanised line under Hindi | Not built | | | optional in the brief |
+
+## Games (latest brief)
+
+| Item | Status | Test | Limitation |
+| --- | --- | --- | --- |
+| Calm feedback page, one invitation, Play / Maybe later, See my full answer | Done | browser (375px, typed demo) | |
+| Selection in code, rank formula, uncertain evidence skipped, reasons in ?debug=1 | Done | test_games | thresholds untested |
+| Pending games: one open, survive reload, no repeat in a row, Maybe later, dropped when said well | Done | test_games, browser | "session" is the browser tab |
+| Meet your coach "A game for you" card | Done | browser | |
+| Separate small LLM call, guarded, template fallback | Done | test_games | real Sarvam call not run |
+| POST /api/games/check: contains(), pause check, open check, "didn't catch that" | Done | test_games | real microphone and Sarvam not run |
+| Eight games with their own scene and interaction | Done | browser at 320px (all 8), full play of Time Post Office | other seven played only to Discover in the browser |
+| Hint, Hear it, Try again, Skip, move on after two tries, end screen | Done | browser | |
+| Context fillers (like, actually, basically, you know, matlab) | Done, needs LLM | test_games | |
+| Background verbatim filler pass | Done | test_games (evidence only) | real Sarvam not run; extra cost |
+| Fast articulation threshold for Listening Camera | Done | test_games | marked untested |
+| Games table, delete with attempt and with Delete all | Done | test_games | |
+| memory_collector swap | Not built | | optional |

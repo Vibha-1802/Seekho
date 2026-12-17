@@ -86,3 +86,10 @@ def test_learner_text_must_be_english_and_spoken_to_her():
     good = run("मेरा नाम Vibha है", {"upgraded_answer": "My name is Vibha.",
                                      "bridge": {"hindi": "मेरा नाम", "english": "my name"}})["feedback"]
     assert good["upgraded"] == "My name is Vibha." and good["bridge"]["english"] == "my name"
+
+
+def test_upgraded_answer_says_each_fact_once():
+    r = run("I am Vibha. मेरा नाम Vibha है.", {
+        "upgraded_answer": "My name is Vibha. My name is Vibha in Hindi. I am 22 years old. I want to learn English."})
+    assert r["feedback"]["upgraded"] == "My name is Vibha. I am 22 years old. I want to learn English."
+    assert any(g["action"] == "removed repeated sentences" for g in r["guard_log"])

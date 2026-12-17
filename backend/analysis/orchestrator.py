@@ -6,10 +6,11 @@ import uuid
 from .. import audio
 from ..llm.providers import analyse_with_fallback
 from ..settings import config
-from . import (behaviour, compare, feedback, guard, hinglish, linguistic, nlp, patterns, practice, progression, segments,
+from . import (behaviour, compare, feedback, games, guard, hinglish, linguistic, nlp, patterns, practice, progression, segments,
                semantic, speech_math)
 from .embeddings import similarity as embedding_similarity
-from .tokens import build
+from .common import metric, missing
+from .tokens import build, mark_context_fillers
 
 LLM_FIELDS_LEARNER = ("strength_line", "one_fix", "upgraded_answer")
 SMALL_WORDS = {"the", "and", "a", "an", "is", "am", "are", "to", "in", "of", "my", "i", "me", "it", "for", "on", "at",
@@ -42,7 +43,7 @@ class Timer:
 
 
 async def analyse(record, store, learner, providers, *, answers=None, confirmed=None, choice="auto",
-                  exercise="tell-me-about-yourself", similarity=None, character=None, tone=None):
+                  exercise="tell-me-about-yourself", similarity=None, character=None, tone=None, session=None):
     """record: {transcription, wav or None, speech (cached VAD)}."""
     thresholds = config("thresholds")
     timer = Timer()
@@ -101,10 +102,20 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
                 t["lang"], t["pos"] = label["lang"], label["pos"]
     sentences = [s for s in (llm or {}).get("sentences", []) if 0 <= s["start"] <= s["end"] < len(tokens)]
     events = (llm or {}).get("events", [])
+    context_fillers = mark_context_fillers(tokens, events)
     speech, duration = record.get("speech"), record.get("duration")
 
     empty_math = {"metrics": {}, "pauses": [], "timeline": None}
     math = timer.run("speech_math", lambda: speech_math.analyse(tokens, speech, duration, sentences, events, disputed, thresholds), empty_math)
+    verbatim = record.get("verbatim")
+    math["metrics"]["filler_evidence_verbatim"] = (
+        metric(verbatim["count"], "fillers", "um/uh/hmm in a background Sarvam verbatim pass (evidence only; F is unchanged)",
+               "audio", working=f"{verbatim['count']}: {', '.join(verbatim['words']) or 'none'}") if verbatim
+        else missing("fillers", "background Sarvam verbatim pass", "audio",
+                     record.get("verbatim_reason") or "no audio, or the pass is off"))
+    math["metrics"]["context_fillers"] = metric(len(context_fillers), "fillers",
+                                                "like/actually/basically/you know/matlab quoted by the LLM as fillers in context",
+                                                "transcript + LLM", working=", ".join(context_fillers) or "none")
     labelled = bool(tokens) and all(t["lang"] != "unknown" for t in tokens)
     english = timer.run("linguistic", lambda: linguistic.analyse(
         tokens, llm, sentences, events, set(past.get("concept_ids", [])), evidence,
@@ -180,7 +191,15 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
     extra = {"similarity": similarity} if similarity else {}
     progress = timer.run("progression", lambda: progression.compute(
         history, current, all_events, thresholds["similarity_threshold"], **extra), {})
+    has_audio = record.get("wav") is not None
+    seen_games = set(history[-1].get("game_findings", [])) if history else set()
+    selection = timer.run("games", lambda: games.select(
+        math, tokens, sentences, events, english["patterns"], thoughts, cards.get("bridge"), verbatim,
+        current["indices"], seen_games, has_audio), {"level": "beginner", "ranked": [], "all": [], "skipped": []})
+    current["game_findings"] = [f["game"] for f in selection["all"]]
     store.save_attempt(attempt_id, learner, exercise, current, created=current["created"])
+    invite, plan_log = timer.run("game_plan", lambda: games.after_attempt(
+        store, learner, attempt_id, session, selection, current, transcript, has_audio), (None, []))
     for rec in (progress_result or {}).get("records", []):
         store.save_comparison(learner, attempt_id, rec["other"], rec["kind"], rec)
     first = history[0] if history else current
@@ -224,4 +243,6 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
         "tokens": [{k: t[k] for k in ("i", "text", "lang", "pos", "uncertain", "start_ms", "end_ms")} for t in tokens],
         "progress_comparison": {**(progress_result or {}), "then_vs_now": then_now},
         "practice_selection": {"chosen": (chosen_practice or {}).get("kind"), **practice_debug},
+        "games": {"invitation": invite, "level": selection["level"], "selected": selection["ranked"],
+                  "all": selection["all"], "skipped": selection["skipped"], "plan": plan_log},
     }

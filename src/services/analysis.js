@@ -34,3 +34,33 @@ export const deleteAttempt = (attemptId) => call(`/api/attempts/${attemptId}`, {
 export const deleteEverything = () => call('/api/learner', { method: 'DELETE' });
 
 export const fetchSpeech = async (body) => (await call('/api/tts', { method: 'POST', body: JSON.stringify(body) })).blob();
+
+// ---- games
+const contentCache = new Map();
+
+/** Content for one offered game. Started as soon as feedback arrives, then reused. */
+export function loadGame(gameId) {
+  if (!contentCache.has(gameId)) {
+    const promise = call('/api/games', { method: 'POST', body: JSON.stringify({ game_id: gameId }) }).then((r) => r.json());
+    promise.catch(() => contentCache.delete(gameId));
+    contentCache.set(gameId, promise);
+  }
+  return contentCache.get(gameId);
+}
+
+export const nextGame = async () => (await call('/api/games/next')).json();
+
+export const setGameStatus = (gameId, status) =>
+  call(`/api/games/${gameId}/status`, { method: 'POST', body: JSON.stringify({ status }) }).catch(() => {});
+
+export async function checkRound(gameId, round, step, wav) {
+  const query = new URLSearchParams({ game_id: gameId, round: String(round), step: step ?? '' });
+  const response = await fetch(`/api/games/check?${query}`, {
+    method: 'POST',
+    headers: { 'X-Session-Id': sessionId, 'X-Learner-Id': learnerId(), 'Content-Type': 'audio/wav' },
+    body: wav,
+    signal: AbortSignal.timeout(40_000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}

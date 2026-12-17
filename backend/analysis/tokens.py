@@ -71,3 +71,37 @@ def span_info(tokens, quote):
 
 def lexical(tokens):
     return [t for t in tokens if not t["filler"] and strip_punctuation(t["text"])]
+
+
+CONTEXT_FILLERS = {"like", "actually", "basically", "matlab", "know"}
+LIKE_AS_VERB = {"i", "we", "you", "they", "he", "she", "would", "really", "also", "don't", "do", "dont", "not", "to",
+                "mujhe", "मुझे"}
+
+
+def mark_context_fillers(tokens, events):
+    """Words the LLM quoted as fillers in context ("like", "actually", "basically", "you know", "matlab").
+    Each must be found in the transcript; "like" after a subject or "to" is a verb and never counts."""
+    marked = []
+    for e in events:
+        if e["type"] != "filler":
+            continue
+        span = find(tokens, e["quote"])
+        if not span:
+            continue
+        for i in range(span[0], span[1] + 1):
+            t = tokens[i]
+            if t["filler"] or t["key"] not in CONTEXT_FILLERS:
+                continue
+            before = tokens[i - 1]["key"] if i else None
+            if t["key"] == "know":
+                if before != "you":
+                    continue
+                pair = [tokens[i - 1], t]
+            elif t["key"] == "like" and before in LIKE_AS_VERB:
+                continue
+            else:
+                pair = [t]
+            for p in pair:
+                p["filler"], p["lang"] = True, "filler"
+            marked.append(" ".join(p["text"] for p in pair))
+    return marked

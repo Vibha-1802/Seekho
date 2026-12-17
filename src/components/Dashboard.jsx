@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { getAttempt } from '../services/analysis.js';
 
-const TABS = ['Grammar', 'Math and speech', 'Hindi-English', 'Meaning', 'Behaviour', 'Progression', 'Patterns', 'Progress comparison', 'Practice', 'Saved'];
+const TABS = ['Grammar', 'Math and speech', 'Hindi-English', 'Meaning', 'Behaviour', 'Progression', 'Patterns', 'Progress comparison', 'Practice', 'Games', 'Saved'];
 
 const show = (v) => {
   if (v === null || v === undefined) return 'unavailable';
@@ -218,6 +218,21 @@ export default function Dashboard({ result }) {
         <Table head={['Tried in order', 'Evidence', 'Had material']} rows={(result.practice_selection?.tried ?? []).map((t) => [t.kind, t.evidence, t.offered])} />
         <Raw title="Practice card" value={result.feedback.practice} />
         <Raw title="Voice segments (English and Hindi)" value={result.feedback.segments} />
+      </>
+    ),
+    () => (
+      <>
+        <p>Level: {result.games?.level} (beginner unless independent_practice_readiness is known and high). Offered now: {result.games?.invitation?.game ?? 'none'}</p>
+        <h4>Chosen (up to 3; rank = 3 × affects_communication + min(count, 3) + seen_before)</h4>
+        <Table head={['Game', 'Rank', 'Worked out', 'Evidence']}
+          rows={(result.games?.all ?? []).map((g) => [g.game, g.rank, g.rank_working, g.evidence])} />
+        <h4>Skipped as uncertain</h4>
+        <Table head={['Game', 'Reason']} rows={(result.games?.skipped ?? []).map((s) => [s.game, s.reason])} />
+        <h4>Pending games from earlier attempts</h4>
+        <Table head={['Game', 'What happened']} rows={(result.games?.plan ?? []).map((p) => [p.game, p.action])} />
+        <p>Fillers: transcript {result.mathematical_speech_analysis?.metrics?.filled_pauses?.value ?? '—'},
+          in context {result.mathematical_speech_analysis?.metrics?.context_fillers?.working ?? '—'},
+          verbatim pass {result.mathematical_speech_analysis?.metrics?.filler_evidence_verbatim?.value ?? result.mathematical_speech_analysis?.metrics?.filler_evidence_verbatim?.reason ?? '—'}</p>
       </>
     ),
     () => <Saved attemptId={result.attempt_id} />,

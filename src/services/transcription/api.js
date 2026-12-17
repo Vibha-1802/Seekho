@@ -22,7 +22,17 @@ export async function postAudio(provider, wav) {
 }
 
 // Random per tab, so cached results are never shared between people.
-export const sessionId = globalThis.crypto?.randomUUID?.() ?? `s-${Date.now()}`;
+// Kept for this tab across reloads (sessionStorage), so "Maybe later" lasts the whole session.
+export const sessionId = (() => {
+  const fresh = globalThis.crypto?.randomUUID?.() ?? `s-${Date.now()}`;
+  try {
+    const saved = sessionStorage.getItem('didi-session') ?? fresh;
+    sessionStorage.setItem('didi-session', saved);
+    return saved;
+  } catch {
+    return fresh;
+  }
+})();
 
 export async function postReconcile(wav) {
   const response = await fetch('/reconcile', {

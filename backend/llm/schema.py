@@ -46,7 +46,8 @@ class Judgement(BaseModel):
 class Event(BaseModel):
     type: Literal["self_correction", "false_start", "abandoned_sentence", "not_know_english", "help_request",
                   "vocabulary_help_request", "fluency_request", "apology", "harder_exercise_request",
-                  "lack_of_confidence", "reassurance_request", "retrieval_difficulty", "repeated_construction"]
+                  "lack_of_confidence", "reassurance_request", "retrieval_difficulty", "repeated_construction",
+                  "filler"]
     quote: str
     resolved: bool = False
 
