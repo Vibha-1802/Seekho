@@ -105,3 +105,11 @@ def test_words_without_detected_speech_are_unavailable_not_zero():
     r = speech_math.analyse(toks(("hello", "english", 0, 1)), [], 3.0, [], [], 0, config("thresholds"))
     assert value(r, "speaking_rate") is None and value(r, "speech_duration") is None
     assert value(r, "total_duration") == 3.0
+
+
+def test_worked_examples_use_the_real_numbers():
+    from backend.analysis.common import ratio
+    from backend.analysis.patterns import smooth
+    assert ratio(42, 30, "words/min", "60*N/T", "x", 60)["working"] == "60 × 42 ÷ 30 = 84"
+    assert ratio(1, 0, "%", "x", "x")["value"] is None
+    assert smooth(4, 5)["working"].endswith("= 5 ÷ 7 = 0.714")

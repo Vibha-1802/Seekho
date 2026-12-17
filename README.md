@@ -222,11 +222,70 @@ not the result of a test.** To compare them, annotate transcripts as in
 | Sarvam-105B | not run | | | | |
 | Gemini Flash | not run | | | | |
 
+## Progress, encouragement and Hindi explanations
+
+**Comparison.** After each new attempt, `backend/analysis/compare.py` compares it with her previous attempt
+and her first (from the third attempt on), using stored data only. No audio is analysed again. Each comparison
+is saved in the `comparisons` table, linked to both attempt IDs. A measure is compared only when both
+attempts have it; otherwise it is "skipped" with the reason, never zero.
+
+Compared: speaking and articulation rate, recording-onset latency, pause frequency, mean and longest pause,
+long pauses, filler frequency, English and Hindi word %, switching frequency, self-corrections, completed
+English sentences, grammar concepts by ID (corrected, still present, new, no comparable chance), whether last
+time's fix was used, new English words, and Hindi thoughts now said in English.
+
+**How claims are made.** Wins are built in code from comparison fields, never by the language model:
+
+| Win | Needs |
+| --- | --- |
+| Hindi thought now in English | LLM says the meaning was kept and no fact changed; the old thought had Devanagari; the new one is English and appears in her transcript; cosine similarity ≥ 0.8 when the embedding model is installed |
+| Last fix used | the suggested words appear in her transcript, or the LLM concept check says she used it correctly |
+| Grammar concept corrected | it was found before, she had a comparable chance now, and used it correctly |
+| More complete English sentences | completed count rose |
+| New words | 3 or more English content words she did not use last time (length sensitive) |
+| Fewer long stops | fewer pauses of 2 s or more, while speaking at least 80% as long |
+| Caught her own slip | more self-corrections, each quoted |
+
+At most 3 are shown. If none apply, only true effort lines are shown (she tried again, how long she spoke,
+she kept her own ideas). If grammar counts rose while she tried more English, the card says "You tried bigger
+sentences". Faster speech, fewer pauses or less Hindi are never called better by themselves. The first
+attempt shows a welcome message only. The six indices are never shown. The card wording is templates; the LLM
+does not reword claims (so it cannot add any).
+
+**Practice chosen from the numbers** (`backend/analysis/practice.py`, `config/practice.json`). One practice
+card replaces the generic next step. The first issue in this order whose threshold is crossed is used:
+
+| Issue | Trigger | Practice |
+| --- | --- | --- |
+| Short answer | under 15 words or 10 s of speech | sentence starters for topics she did not cover |
+| Sentence building | under 60% of English sentences finished (2+), or 2+ left unfinished | her own answer as short complete sentences |
+| Pauses | 8+ pauses a minute, 2+ pauses of 2 s, or 4 s before the first word | ideas for what to say next |
+| Repetition | a content word 3+ times, or 2+ restarts | gap-fill with other words that fit (every option is fine) |
+| Much Hindi | 40%+ Hindi words | her Hindi ideas with their English |
+| Fillers | 6+ per minute | say a sentence, take a quiet breath, say the next |
+
+**English | Hindi explanations.** Every card is stored as segments `{text, lang, role}` in both languages. Her
+Hindi words are shown exactly as spoken. English target phrases (the fix, the upgraded answer, practice
+sentences) are always `en` segments and are spoken with `language_code: en-IN`, even inside a Hindi
+explanation; Hindi parts use `hi-IN`, same Bulbul speaker (per Sarvam's text-to-speech docs). Each segment is
+voiced separately, cached on the server, and played in order with a short pause. If Sarvam fails, the phone's
+voice is used for that segment in its own language, and the browser console says so. "Slow" slows only the
+English targets. "Say it with me" records up to 8 seconds, transcribes with Sarvam and shows what was heard,
+with a gentle message. No scores. Banned words are checked in English and Hindi (गलत, ग़लती, बुरा, असफल …).
+Not built: the optional Romanised line under Hindi text.
+
+**Recordings (opt-in).** Off by default. "Keep my recordings on this device…" stores the audio in the
+browser's own storage (IndexedDB) on that phone only; the server never stores audio. With it on, "Then vs now"
+has a play button for each kept recording. "Delete my attempt" removes its audio, metrics and comparisons.
+"Delete all my recordings" removes all kept audio and every attempt, event and comparison for her.
+
+**Limit:** 30-second answers are noisy. A small change between two attempts may not be real progress.
+
 ## Privacy and retention
 
 | Service | Receives |
 | --- | --- |
-| Sarvam | Recording and re-check clips; transcript, language evidence and earlier-attempt summaries; the upgraded answer for voice |
+| Sarvam | Recording (speech-to-text) and "Say it with me" clips; transcript, language evidence and earlier-attempt summaries (feedback model); card text for voice (text-to-speech) |
 | Gemini (only with a key) | The same text, never audio. Also used when the Sarvam model fails. Check its free-tier data terms |
 | GPT-OSS host (only if set) | The same text |
 | Whisper, VAD, spaCy, embeddings | Run on your laptop |
@@ -241,7 +300,7 @@ browser ID; there is no login, so keep the server on your own machine.
 Estimates, before GST:
 - Transcription: about Rs 0.50 to 0.60 per 30-second answer (Rs 0.49 a minute, billed for the live stream, final pass and re-checks).
 - Feedback model: about Rs 0.10 per attempt at Rs 10 per million input and Rs 25 per million output tokens; a repair or retry adds a call.
-- "Hear it": one voice request per press.
+- "Hear it": one voice request per card part, cached on the server so repeats are free.
 
 Measured on a 2-core cloud machine with a stand-in model (so no network or model
 time): voice detection about 50 ms for a 4-second clip, language checks about

@@ -196,7 +196,9 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
         choice = body.get("provider") or "auto"
         result = await analyse(record, store, learner, providers, answers=body.get("answers"),
                                confirmed=body.get("confirmed_transcript"), choice=choice,
-                               exercise=clean_id(body.get("exercise_id") or "tell-me-about-yourself"))
+                               exercise=clean_id(body.get("exercise_id") or "tell-me-about-yourself"),
+                               character=clean_id(body.get("character_id") or "") or None,
+                               tone=clean_id(body.get("tone") or "") or None)
         return AnalysisResponse(**result).model_dump()
 
     @app.get("/api/attempts/{attempt_id}")
@@ -241,28 +243,63 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
         store.add_event(learner_of(request), clean_id(body.get("attempt_id")), body["type"], data)
         return Response(status_code=204)
 
+    voice_cache = {}
+
     @app.post("/api/tts")
     async def speak(request: Request):
-        """Reads her upgraded answer aloud. Only text the server produced can be spoken."""
+        """Reads one stored card segment aloud. Only text the server produced can be spoken.
+
+        English segments use en-IN and Hindi segments hi-IN, with the character's Bulbul speaker.
+        Without a card, reads the upgraded answer (the older call)."""
         guard_origin(request)
         body = await request.json()
         learner = learner_of(request)
-        attempt = store.attempt(body.get("attempt_id"), learner)
-        text = attempt and attempt["feedback"].get("upgraded")
+        owners = [learner] + [f"demo-{name}-{learner}"[:64] for name in ("asha", "priya")]
+        attempt = next((a for a in (store.attempt(body.get("attempt_id"), o) for o in owners) if a), None)
+        if not attempt:
+            raise HTTPException(404, "Nothing to read aloud")
+        if body.get("card"):
+            items = (attempt["feedback"].get("segments") or {}).get(body.get("lang"), {}).get(body["card"], [])
+            index = body.get("index")
+            if not isinstance(index, int) or not 0 <= index < len(items):
+                raise HTTPException(404, "Nothing to read aloud")
+            text, lang = items[index]["text"], items[index]["lang"]
+            slow = body.get("speed") == "slow" and items[index]["role"] == "target"
+        else:
+            text, lang, slow = attempt["feedback"].get("upgraded"), "en", body.get("speed") == "slow"
         voices = json.loads((ROOT / "src/data/voices.json").read_text(encoding="utf-8"))
         voice = voices["characters"].get(body.get("character_id"))
         if not text or not voice or not key:
             raise HTTPException(404, "Nothing to read aloud")
         tone = voices["tones"].get(body.get("tone"), voices["tones"]["gentle"])
-        pace = tone["pace"] * voice["paceScale"] * (0.8 if body.get("speed") == "slow" else 1)
-        response = await client.post(
-            "https://api.sarvam.ai/text-to-speech", headers={"api-subscription-key": key}, timeout=30,
-            json={"text": text[:600], "language_code": "en-IN", "model": voices["model"], "speaker": voice["speaker"],
-                  "pace": round(min(2, max(0.5, pace)), 2), "temperature": tone["temperature"],
-                  "speech_sample_rate": voices["sampleRate"], "output_audio_codec": voices["codec"]})
-        if response.status_code >= 400 or not response.json().get("audios"):
-            raise HTTPException(502, "Voice is not available")
-        return Response(base64.b64decode(response.json()["audios"][0]), media_type="audio/mpeg")
+        pace = round(min(2, max(0.5, tone["pace"] * voice["paceScale"] * (0.8 if slow else 1))), 2)
+        language = "hi-IN" if lang == "hi" else "en-IN"
+        cache_key = (text, language, voice["speaker"], pace, tone["temperature"])
+        if cache_key not in voice_cache:
+            response = await client.post(
+                "https://api.sarvam.ai/text-to-speech", headers={"api-subscription-key": key}, timeout=30,
+                json={"text": text[:2500], "language_code": language, "model": voices["model"], "speaker": voice["speaker"],
+                      "pace": pace, "temperature": tone["temperature"],
+                      "speech_sample_rate": voices["sampleRate"], "output_audio_codec": voices["codec"]})
+            if response.status_code >= 400 or not response.json().get("audios"):
+                raise HTTPException(502, "Voice is not available")
+            if len(voice_cache) > 200:
+                voice_cache.pop(next(iter(voice_cache)))
+            voice_cache[cache_key] = base64.b64decode(response.json()["audios"][0])
+        return Response(voice_cache[cache_key], media_type="audio/mpeg", headers={"X-Voice-Language": language})
+
+    @app.delete("/api/learner", status_code=204)
+    async def delete_everything(request: Request):
+        """"Delete all my recordings": every attempt, event and comparison for this learner."""
+        guard_origin(request)
+        learner = learner_of(request)
+        store.delete_learner(learner)
+        for name in ("asha", "priya"):
+            store.delete_learner(f"demo-{name}-{learner}"[:64])
+        session = clean_id(request.headers.get("x-session-id"))
+        for rid in [r for r, v in records.items() if v.get("session") == session]:
+            del records[rid]
+        return Response(status_code=204)
 
     @app.websocket("/stream")
     async def stream(browser: WebSocket):

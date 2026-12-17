@@ -1,0 +1,38 @@
+{
+  "note": "Which practice is offered, chosen from the measurements. Untested assumptions; change freely.",
+  "priority": ["say_more", "sentence_building", "pauses", "repetition", "hindi_phrases", "fillers"],
+  "say_more_max_words": 15,
+  "say_more_max_speech_s": 10,
+  "pause_frequency_per_min": 8,
+  "long_pause_s": 2.0,
+  "long_pauses_count": 2,
+  "long_initial_silence_s": 4.0,
+  "sentence_completion_below": 0.6,
+  "min_attempted_sentences": 2,
+  "abandoned_or_false_starts": 2,
+  "repeated_word_count": 3,
+  "immediate_restarts": 2,
+  "hindi_ratio_percent": 40,
+  "filler_per_min": 6,
+  "starters": {
+    "name": "My name is ___.",
+    "hometown": "I am from ___.",
+    "education": "I study ___.",
+    "family": "There are ___ people in my family.",
+    "interests": "In my free time, I like to ___.",
+    "experience": "I work as ___.",
+    "ambitions": "I want to ___ because ___."
+  },
+  "alternatives": {
+    "like": ["enjoy", "love"],
+    "want": ["would like", "hope"],
+    "good": ["nice", "great"],
+    "very": ["really", "so"],
+    "study": ["learn", "read"],
+    "work": ["do my job"],
+    "happy": ["glad", "pleased"],
+    "big": ["large"],
+    "also": ["too"],
+    "then": ["after that", "next"]
+  }
+}

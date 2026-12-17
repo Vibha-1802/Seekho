@@ -26,6 +26,14 @@ def unsafe(text, transcript=""):
     return hits
 
 
+HINDI_BANNED = ["गलत", "ग़लत", "गलती", "ग़लती", "गलतियाँ", "ग़लतियाँ", "बुरा", "बुरी", "असफल", "फेल", "फ़ेल", "खराब", "ख़राब"]
+
+
+def unsafe_hindi(text):
+    """Hindi words for wrong, mistake, bad and fail. Substring match: Devanagari has no \b."""
+    return [w for w in HINDI_BANNED if w in (text or "")]
+
+
 def _same(a, b):
     return [describe(w)["key"] for w in tokenize(a)] == [describe(w)["key"] for w in tokenize(b)]
 
@@ -128,4 +136,12 @@ def apply(analysis, tokens, transcript):
                         "reason": "banned wording, not in English, or not spoken to the learner"})
             out[key] = ""
     out["strengths"] = [s for s in out.get("strengths", []) if not unsafe(s["text"], transcript)]
+    hindi = dict(out.get("hindi") or {})
+    for key in ("strength", "why", "next_step"):
+        text = hindi.get(key, "")
+        if text and (unsafe_hindi(text) or unsafe(text, transcript) or not DEVANAGARI.search(text)):
+            log.append({"target": f"hindi.{key}", "action": "replaced with default",
+                        "reason": "banned Hindi or English wording, or not in Hindi"})
+            hindi[key] = ""
+    out["hindi"] = hindi
     return out, log

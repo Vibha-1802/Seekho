@@ -229,3 +229,28 @@ def test_quick_recording_uses_the_live_words_shown_to_her():
     saved = api.get(f"/api/attempts/{out['attempt_id']}", headers=me).json()
     assert saved["confirmed_transcript"] == "I am fine today"
     assert out["audio_metadata"]["has_audio"] is True
+
+
+def test_tts_speaks_segments_in_their_own_language_and_only_stored_text():
+    api, http = client(FakeLLM({"upgraded_answer": "I am fine today.", "hindi": {"strength": "आपने अच्छे से बताया।"}}))
+    me = {"x-session-id": "s1", "x-learner-id": "l1"}
+    rid = api.post("/reconcile", content=wav(), headers={**me, "content-type": "audio/wav"}).json()["recording_id"]
+    out = api.post("/api/analyse", json={"recording_id": rid, "character_id": "didi", "tone": "gentle"}, headers=me).json()
+    aid = out["attempt_id"]
+    segs = out["feedback"]["segments"]
+    hi_index = next(i for i, s in enumerate(segs["hi"]["upgraded"]) if s["lang"] == "hi")
+    en_index = next(i for i, s in enumerate(segs["hi"]["upgraded"]) if s["lang"] == "en")
+    for index, language in ((hi_index, "hi-IN"), (en_index, "en-IN")):
+        r = api.post("/api/tts", json={"attempt_id": aid, "character_id": "didi", "card": "upgraded", "lang": "hi", "index": index},
+                     headers=me)
+        assert r.status_code == 200 and r.headers["x-voice-language"] == language
+        assert http.calls[-1][1]["json"]["language_code"] == language
+    calls = len(http.calls)
+    api.post("/api/tts", json={"attempt_id": aid, "character_id": "didi", "card": "upgraded", "lang": "hi", "index": en_index}, headers=me)
+    assert len(http.calls) == calls  # cached per segment
+    assert api.post("/api/tts", json={"attempt_id": aid, "character_id": "didi", "card": "upgraded", "lang": "hi", "index": 99},
+                    headers=me).status_code == 404
+    saved = api.get(f"/api/attempts/{aid}", headers=me).json()
+    assert saved["character"] == "didi" and saved["tone"] == "gentle"
+    assert api.delete("/api/learner", headers=me).status_code == 204
+    assert api.get(f"/api/attempts/{aid}", headers=me).status_code == 404

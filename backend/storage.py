@@ -1,4 +1,4 @@
-"""SQLite for attempts and interaction events. Audio is never stored."""
+"""SQLite for attempts, interaction events and progress comparisons. Audio is never stored here."""
 import json
 import sqlite3
 import threading
@@ -15,6 +15,8 @@ class Store:
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS attempts (id TEXT PRIMARY KEY, learner TEXT, exercise TEXT, created REAL, data TEXT);
             CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, learner TEXT, attempt TEXT, type TEXT, created REAL, data TEXT);
+            CREATE TABLE IF NOT EXISTS comparisons (id INTEGER PRIMARY KEY, learner TEXT, attempt TEXT, other TEXT,
+                                                    kind TEXT, created REAL, data TEXT);
         """)
 
     def _run(self, sql, args=()):
@@ -41,9 +43,28 @@ class Store:
         rows = self._run("SELECT attempt, type, created, data FROM events WHERE learner=? ORDER BY id", (learner,))
         return [{"attempt": r[0], "type": r[1], "created": r[2], "data": json.loads(r[3])} for r in rows]
 
+    def save_comparison(self, learner, attempt, other, kind, data):
+        """kind: "previous" or "first". Linked to both attempt IDs."""
+        self._run("DELETE FROM comparisons WHERE learner=? AND attempt=? AND kind=?", (learner, attempt, kind))
+        self._run("INSERT INTO comparisons (learner, attempt, other, kind, created, data) VALUES (?,?,?,?,?,?)",
+                  (learner, attempt, other, kind, time.time(), json.dumps(data, ensure_ascii=False)))
+
+    def comparisons(self, learner, attempt=None):
+        rows = self._run("SELECT attempt, other, kind, created, data FROM comparisons WHERE learner=?"
+                         + (" AND attempt=?" if attempt else "") + " ORDER BY id", (learner, attempt) if attempt else (learner,))
+        return [{"attempt": r[0], "other": r[1], "kind": r[2], "created": r[3], **json.loads(r[4])} for r in rows]
+
     def delete_attempt(self, attempt_id, learner):
         if not self.attempt(attempt_id, learner):
             return False
         self._run("DELETE FROM attempts WHERE id=? AND learner=?", (attempt_id, learner))
         self._run("DELETE FROM events WHERE attempt=? AND learner=?", (attempt_id, learner))
+        self._run("DELETE FROM comparisons WHERE learner=? AND (attempt=? OR other=?)", (learner, attempt_id, attempt_id))
         return True
+
+    def delete_learner(self, learner):
+        """Everything for one learner: attempts, events and comparisons."""
+        count = len(self._run("SELECT id FROM attempts WHERE learner=?", (learner,)))
+        for table in ("attempts", "events", "comparisons"):
+            self._run(f"DELETE FROM {table} WHERE learner=?", (learner,))
+        return count

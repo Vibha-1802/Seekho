@@ -1,21 +1,106 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCoach } from '../context/CoachContext.jsx';
 import data from '../data/characters.json';
-import { fetchSpeech, logEvent } from '../services/analysis.js';
+import { deleteEverything, fetchSpeech, logEvent } from '../services/analysis.js';
+import {
+  deleteAllRecordings, deleteRecording, getRecording, keepRecordings, saveRecording, setKeepRecordings,
+} from '../services/recordings.js';
 import { getFeedback } from '../utils/getFeedback.js';
 import { stopSpeaking } from '../utils/speak.js';
+import { playSegments } from '../utils/voice.js';
 import Avatar from './Avatar.jsx';
+import SayItWithMe from './SayItWithMe.jsx';
 
-export default function FeedbackCards({ result, demo, onAgain, onDelete, onDone }) {
+const LANG_KEY = 'didi-explain-lang';
+const T = {
+  en: {
+    progress: "How far you've come", bridge: 'You knew what to say', tryThis: 'Try this', upgraded: 'Your answer, upgraded',
+    next: 'One small next step', hear: 'Hear it', slow: 'Slow', normal: 'Normal', thenNow: 'Then vs now', hide: 'Hide then vs now',
+    first: 'Your first try', now: 'Now', play: 'Play', fits: 'Nice, that fits too!', yourHindi: 'Your Hindi, in English',
+    keep: 'Keep my recordings on this device so I can listen to my first try.', deleteAll: 'Delete all my recordings',
+  },
+  hi: {
+    progress: 'आप कितना आगे आईं', bridge: 'आपको पता था क्या कहना है', tryThis: 'ऐसे कहकर देखें', upgraded: 'आपका जवाब, अंग्रेज़ी में',
+    next: 'अगला छोटा कदम', hear: 'सुनिए', slow: 'धीरे', normal: 'सामान्य', thenNow: 'पहले और अब', hide: 'पहले और अब छिपाएँ',
+    first: 'आपकी पहली कोशिश', now: 'अब', play: 'सुनें', fits: 'बढ़िया, यह भी सही बैठता है!', yourHindi: 'आपकी हिंदी, अंग्रेज़ी में',
+    keep: 'मेरी रिकॉर्डिंग इसी फ़ोन पर रखें, ताकि मैं अपनी पहली कोशिश सुन सकूँ।', deleteAll: 'मेरी सारी रिकॉर्डिंग हटाएँ',
+  },
+};
+
+function startLang(result) {
+  try {
+    const saved = sessionStorage.getItem(LANG_KEY);
+    if (saved === 'en' || saved === 'hi') return saved;
+  } catch { /* no storage */ }
+  const hindi = result.mathematical_speech_analysis?.metrics?.hindi_ratio?.value;
+  return hindi !== null && hindi !== undefined && hindi >= 50 ? 'hi' : 'en';
+}
+
+// One card's segments as text: English targets bold, her own Hindi words exactly as spoken.
+function Segments({ items }) {
+  return (
+    <p>
+      {items.filter((s) => s.role !== 'pause').map((s, i) => (
+        <span key={i} lang={s.lang === 'hi' ? 'hi' : 'en'}>
+          {s.role === 'target' ? <strong>{s.text}</strong> : s.text}{' '}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+function Highlighted({ tokens, fallback }) {
+  if (!tokens?.length) return <p>{fallback}</p>;
+  return <p>{tokens.map((t, i) => <span key={i} className={t.lang === 'hindi' ? 'hl-hindi' : undefined}>{t.text} </span>)}</p>;
+}
+
+function ThenNow({ view, words, attemptId }) {
+  const [clips, setClips] = useState({});
+  useEffect(() => {
+    let live = true;
+    Promise.all([view.then.id, view.now.id].map((id) => getRecording(id).then((b) => [id, b])))
+      .then((pairs) => live && setClips(Object.fromEntries(pairs.filter(([, b]) => b))));
+    return () => { live = false; };
+  }, [view.then.id, view.now.id, attemptId]);
+  const side = (label, part) => (
+    <div className="fb-card then-now-side">
+      <h3>{label}</h3>
+      <Highlighted tokens={part.token_langs} fallback={part.confirmed_transcript || part.reconciled_transcript} />
+      {part.hindi_parts?.length > 0 && (
+        <>
+          <p><em>{words.yourHindi}:</em></p>
+          <ul>{part.hindi_parts.map((h) => <li key={h.hindi}><span lang="hi">{h.hindi}</span> → <strong>{h.english}</strong></li>)}</ul>
+        </>
+      )}
+      {clips[part.id] && <audio controls src={URL.createObjectURL(clips[part.id])} preload="metadata" aria-label={`${words.play}: ${label}`} />}
+    </div>
+  );
+  return <div className="then-now">{side(words.first, view.then)}{side(words.now, view.now)}</div>;
+}
+
+export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDelete, onDone, onDeleteAll }) {
   const { character, selectedTone, setSelectedTone } = useCoach();
   const [simple, setSimple] = useState(false);
+  const [lang, setLang] = useState(() => startLang(result));
+  const [speed, setSpeed] = useState('normal');
   const [voiceNote, setVoiceNote] = useState('');
-  const audio = useRef(null);
+  const [playing, setPlaying] = useState('');
+  const [showThenNow, setShowThenNow] = useState(false);
+  const [keep, setKeep] = useState(keepRecordings);
+  const [gaps, setGaps] = useState({});
+  const player = useRef(null);
   const cards = result.feedback;
+  const segs = cards.segments?.[lang] ?? {};
+  const words = T[lang];
+  const hindi = lang === 'hi';
   const fix = cards.try_this;
   const base = fix ? `${cards.strength} Try '${fix.suggested}' instead of '${fix.original}'.` : cards.strength;
   const voiced = getFeedback(character.id, selectedTone, base);
   const why = fix && (simple ? fix.why_simple || '' : fix.why);
+  const opener = character.tones[selectedTone]?.opener ?? '';
+  const progress = cards.progress;
+  const practice = cards.practice;
+  const view = result.progress_comparison?.then_vs_now;
 
   useEffect(() => {
     logEvent('exercise_completed', result.attempt_id);
@@ -23,77 +108,177 @@ export default function FeedbackCards({ result, demo, onAgain, onDelete, onDone 
     const concept = result.english_grammar_analysis.patterns?.find((p) => p.occurrences.some((o) => o.original === fix?.original));
     if (fix) logEvent('strategy_delivered', result.attempt_id, { strategy: 'direct_explanation', concept_id: concept?.id });
     if (cards.bridge) logEvent('strategy_delivered', result.attempt_id, { strategy: 'hindi_to_english_scaffolding' });
+    if (practice?.kind === 'sentence_building') logEvent('strategy_delivered', result.attempt_id, { strategy: 'example_based' });
+    if (practice?.kind === 'repetition') logEvent('strategy_delivered', result.attempt_id, { strategy: 'sentence_completion' });
+    if (demo !== true && keepRecordings()) saveRecording(result.attempt_id, audioBlob);
   }, [result.attempt_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => () => { audio.current?.pause(); globalThis.speechSynthesis?.cancel(); }, []);
+  useEffect(() => () => { player.current?.stop(); }, []);
 
-  async function hear(speed) {
+  function chooseLang(next) {
+    setLang(next);
+    try { sessionStorage.setItem(LANG_KEY, next); } catch { /* lasts for this screen */ }
+  }
+
+  async function hear(card, onlyTargets = false) {
     stopSpeaking();
-    audio.current?.pause();
-    globalThis.speechSynthesis?.cancel();
+    player.current?.stop();
+    const items = (segs[card] ?? []).map((s, index) => ({ ...s, index })).filter((s) => !onlyTargets || s.role === 'target');
+    if (!items.length) return;
     setVoiceNote('');
-    try {
-      const blob = await fetchSpeech({ attempt_id: result.attempt_id, character_id: character.id, tone: selectedTone, speed });
-      audio.current = new Audio(URL.createObjectURL(blob));
-      await audio.current.play();
-    } catch {
-      // The coach's voice could not be made, so use the phone's own.
-      if (!globalThis.speechSynthesis) return setVoiceNote('Voice is not available just now.');
-      const tone = data.tones.find((t) => t.id === selectedTone);
-      const line = new SpeechSynthesisUtterance(cards.upgraded);
-      line.lang = 'en-IN';
-      line.rate = tone.rate * (speed === 'slow' ? 0.75 : 1);
-      line.pitch = tone.pitch;
-      globalThis.speechSynthesis.speak(line);
-      setVoiceNote('Using your phone’s voice this time.');
-    }
-    return undefined;
+    setPlaying(card);
+    const tone = data.tones.find((t) => t.id === selectedTone);
+    player.current = playSegments(items, {
+      speed,
+      rate: tone?.rate,
+      pitch: tone?.pitch,
+      fetchAudio: (i) => fetchSpeech({
+        attempt_id: result.attempt_id, character_id: character.id, tone: selectedTone, card, lang, index: items[i].index, speed,
+      }),
+      log: (line) => console.info(line), // eslint-disable-line no-console
+      onFallback: () => setVoiceNote(hindi ? 'इस बार फ़ोन की आवाज़ इस्तेमाल हो रही है।' : 'Using your phone’s voice this time.'),
+    });
+    await player.current.done;
+    setPlaying('');
+  }
+
+  const HearButton = ({ card }) => segs[card]?.length ? (
+    <button type="button" className="secondary" onClick={() => hear(card)} disabled={playing === card}>
+      {playing === card ? '…' : words.hear}
+    </button>
+  ) : null;
+
+  function toggleKeep(on) {
+    setKeep(on);
+    setKeepRecordings(on);
+    if (on && demo !== true) saveRecording(result.attempt_id, audioBlob, { enabled: true });
   }
 
   return (
     <section className="speak" aria-labelledby="feedback-title">
       <Avatar character={character} expression="encouraging" className="avatar-large centred" />
-      <h1 id="feedback-title">Nicely done.</h1>
+      <h1 id="feedback-title">{hindi ? 'बहुत बढ़िया।' : 'Nicely done.'}</h1>
+
+      <div className="lang-switch" role="group" aria-label="Explain in">
+        <span>{hindi ? 'समझाएँ:' : 'Explain in:'}</span>
+        <button type="button" className={lang === 'en' ? 'primary' : 'secondary'} aria-pressed={lang === 'en'} onClick={() => chooseLang('en')}>English</button>
+        <button type="button" className={lang === 'hi' ? 'primary' : 'secondary'} aria-pressed={lang === 'hi'} onClick={() => chooseLang('hi')}>Hindi (हिंदी)</button>
+      </div>
+      <div className="lang-switch" role="group" aria-label="English phrase speed">
+        <span>{hindi ? 'अंग्रेज़ी की रफ़्तार:' : 'English speed:'}</span>
+        <button type="button" className={speed === 'normal' ? 'primary' : 'secondary'} aria-pressed={speed === 'normal'} onClick={() => setSpeed('normal')}>{words.normal}</button>
+        <button type="button" className={speed === 'slow' ? 'primary' : 'secondary'} aria-pressed={speed === 'slow'} onClick={() => setSpeed('slow')}>{words.slow}</button>
+      </div>
+
       {demo === true && <p>This is a typed demo. There is no recording behind it.</p>}
       {demo === 'words' && <p>Your coach read your words this time, so pauses and speed are not included.</p>}
       {result.llm.provider === null && <p>Your coach can only give short feedback right now.</p>}
 
-      <div className="bubble coach"><p>{voiced.praise}</p></div>
+      <div className="bubble coach">
+        {hindi ? <Segments items={segs.strength ?? []} /> : <p>{voiced.praise}</p>}
+        <div className="actions"><HearButton card="strength" /></div>
+      </div>
 
-      {cards.bridge && (
-        <div className="fb-card">
-          <h2>You knew what to say</h2>
-          <p lang="hi">{cards.bridge.hindi}</p>
-          <p><strong>{cards.bridge.english}</strong></p>
+      {progress && (
+        <div className="fb-card fb-progress">
+          <h2>{words.progress}</h2>
+          {!progress.baseline && !hindi && <p>{opener}</p>}
+          {progress.baseline
+            ? <Segments items={segs.progress ?? []} />
+            : (
+              <ul className="wins">
+                {(progress.wins.length ? progress.wins : progress.effort).map((w) => (
+                  <li key={w.type + w.text}>
+                    <span className="tick" aria-hidden="true">✓</span>
+                    {hindi ? <Segments items={w.hi} /> : <p>{w.text}</p>}
+                  </li>
+                ))}
+                {progress.bigger_sentences && (
+                  <li><span className="tick" aria-hidden="true">🌱</span>
+                    <p>{hindi ? 'इस बार आपने बड़े वाक्य बोलने की कोशिश की। अंग्रेज़ी ऐसे ही बढ़ती है।' : 'You tried bigger sentences this time. That is how English grows.'}</p>
+                  </li>
+                )}
+              </ul>
+            )}
+          <div className="actions">
+            <HearButton card="progress" />
+            {view && (
+              <button type="button" className="secondary" aria-expanded={showThenNow} onClick={() => setShowThenNow((s) => !s)}>
+                {showThenNow ? words.hide : words.thenNow}
+              </button>
+            )}
+          </div>
+          {showThenNow && view && <ThenNow view={view} words={words} attemptId={result.attempt_id} />}
         </div>
       )}
 
-      {voiced.tryText && (
+      {cards.bridge && (
+        <div className="fb-card">
+          <h2>{words.bridge}</h2>
+          <p lang="hi">{cards.bridge.hindi}</p>
+          <p><strong>{cards.bridge.english}</strong></p>
+          <div className="actions"><HearButton card="bridge" /></div>
+        </div>
+      )}
+
+      {fix && (
         <div className="fb-card fb-try">
-          <h2>Try this</h2>
-          <p>{voiced.tryText}</p>
-          {why && <p>{why}</p>}
+          <h2>{words.tryThis}</h2>
+          {hindi ? <Segments items={segs.try_this ?? []} /> : (
+            <>
+              <p>{voiced.tryText}</p>
+              {why && <p>{why}</p>}
+            </>
+          )}
+          <div className="actions"><HearButton card="try_this" /></div>
+          {demo !== true && <SayItWithMe target={fix.suggested} hindi={hindi} onListen={() => hear('try_this', true)} />}
         </div>
       )}
 
       {cards.upgraded && (
         <div className="fb-card">
-          <h2>Your answer, upgraded</h2>
-          <p>{cards.upgraded}</p>
-          {demo !== true && (
-            <div className="actions">
-              <button type="button" className="secondary" onClick={() => hear('normal')}>Hear it</button>
-              <button type="button" className="secondary" onClick={() => hear('slow')}>Hear it slowly</button>
-            </div>
-          )}
-          {voiceNote && <p role="status">{voiceNote}</p>}
+          <h2>{words.upgraded}</h2>
+          <p><strong>{cards.upgraded}</strong></p>
+          <div className="actions"><HearButton card="upgraded" /></div>
+          {demo !== true && <SayItWithMe target={cards.upgraded} hindi={hindi} onListen={() => hear('upgraded', true)} />}
         </div>
       )}
 
       <div className="fb-card">
-        <h2>One small next step</h2>
-        <p>{simple ? cards.next_step_simple : cards.next_step}</p>
+        <h2>{practice ? (hindi ? practice.title_hi : practice.title) : words.next}</h2>
+        {practice ? (
+          <>
+            <p>{hindi ? practice.intro_hi : practice.intro}</p>
+            <ul className="practice">
+              {practice.items.map((item, i) => (
+                <li key={i}>
+                  {item.options ? (
+                    <>
+                      <p><strong>{gaps[i] ? item.sentence.replace('___', gaps[i]) : item.sentence}</strong></p>
+                      <div className="actions">
+                        {item.options.map((o) => (
+                          <button key={o} type="button" className={gaps[i] === o ? 'primary' : 'secondary'} onClick={() => setGaps((g) => ({ ...g, [i]: o }))}>{o}</button>
+                        ))}
+                      </div>
+                      {gaps[i] && gaps[i] !== item.word && <p role="status">{words.fits}</p>}
+                    </>
+                  ) : item.hindi ? (
+                    <p><span lang="hi">{item.hindi}</span> → <strong>{item.say}</strong></p>
+                  ) : item.then ? (
+                    <p><strong>{item.say}</strong> <em>{hindi ? '(साँस)' : '(breath)'}</em> <strong>{item.then}</strong></p>
+                  ) : (
+                    <p><strong>{item.say}</strong></p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          hindi ? <Segments items={segs.practice ?? []} /> : <p>{simple ? cards.next_step_simple : cards.next_step}</p>
+        )}
+        <div className="actions"><HearButton card="practice" /></div>
       </div>
+      {voiceNote && <p role="status">{voiceNote}</p>}
       <p>{voiced.closer}</p>
 
       <button type="button" className="secondary" disabled={simple} onClick={() => { setSimple(true); setSelectedTone('gentle'); }}>
@@ -107,7 +292,15 @@ export default function FeedbackCards({ result, demo, onAgain, onDelete, onDone 
       <button type="button" className="secondary" onClick={() => { if (demo !== true) logEvent('retry_declined', result.attempt_id); onDone(); }}>
         Not now
       </button>
-      <button type="button" className="secondary" onClick={onDelete}>Delete my attempt</button>
+      {demo !== true && (
+        <label className="keep">
+          <input type="checkbox" checked={keep} onChange={(e) => toggleKeep(e.target.checked)} /> {words.keep}
+        </label>
+      )}
+      <button type="button" className="secondary" onClick={async () => { await deleteRecording(result.attempt_id); onDelete(); }}>Delete my attempt</button>
+      <button type="button" className="secondary" onClick={async () => { await deleteAllRecordings(); await deleteEverything().catch(() => {}); onDeleteAll(); }}>
+        {words.deleteAll}
+      </button>
     </section>
   );
 }

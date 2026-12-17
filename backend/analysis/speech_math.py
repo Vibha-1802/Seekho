@@ -1,7 +1,7 @@
 """Module 2. Arithmetic only; the LLM never produces these numbers."""
 import statistics
 
-from .common import metric, missing, ratio
+from .common import metric, missing, num, ratio
 from .tokens import lexical, span_info
 
 AUDIO, TEXT, BOTH = "audio (measured)", "transcript", "audio + transcript"
@@ -86,23 +86,30 @@ def analyse(tokens, speech, duration, sentences, events, disputed_fillers, thres
         pauses = pause_list(speech, t, threshold, tokens, sentences)
         durations = [p["duration"] for p in pauses]
         first = speech[0][0] if speech else None
-        m["total_duration"] = metric(t, "s", "audio length", AUDIO)
-        m["speech_duration"] = metric(s, "s", "Silero VAD", AUDIO)
-        m["non_speech_duration"] = metric(q, "s", "T - S", AUDIO)
+        stretches = " + ".join(f"({num(b)} − {num(a)})" for a, b in speech) or "no speech"
+        m["total_duration"] = metric(t, "s", "audio length", AUDIO, working=f"T = {num(t)} s of audio")
+        m["speech_duration"] = metric(s, "s", "Silero VAD", AUDIO,
+                                      working=f"S = sum of {len(speech)} speech stretches = {stretches} = {num(s)}")
+        m["non_speech_duration"] = metric(q, "s", "T - S", AUDIO, working=f"Q = {num(t)} − {num(s)} = {num(q)}")
         m["speaking_rate"] = ratio(n, t if n else 0, "words/min", "60*N/T", BOTH, 60)
         m["articulation_rate"] = ratio(n, s if n else 0, "words/min", "60*N/S (word based)", BOTH, 60)
         m["speech_occupancy"] = ratio(s, t, "%", "100*S/T", AUDIO, 100)
         m["non_speech_percentage"] = ratio(q, t, "%", "100*Q/T", AUDIO, 100)
         m["speech_to_silence"] = ratio(s, q, "ratio", "S/Q", AUDIO)
-        m["silent_pauses"] = metric(len(pauses), "pauses", f"internal gaps >= {thresholds['pause_ms']}ms", AUDIO)
+        listed = ", ".join(f"{num(p['start'])}–{num(p['end'])} ({num(p['duration'])} s)" for p in pauses) or "none"
+        m["silent_pauses"] = metric(len(pauses), "pauses", f"internal gaps >= {thresholds['pause_ms']}ms", AUDIO,
+                                    working=f"P = gaps of at least {num(threshold)} s between speech: {listed}")
         m["pause_frequency"] = ratio(len(pauses), t, "per min", "60*P/T", AUDIO, 60)
         for name, fn, label in (("pause_mean", statistics.fmean, "mean"), ("pause_max", max, "max"),
                                 ("pause_std", statistics.pstdev, "population standard deviation")):
-            m[name] = (metric(fn(durations), "s", f"{label} of pause durations", AUDIO) if durations
+            m[name] = (metric(fn(durations), "s", f"{label} of pause durations", AUDIO,
+                              working=f"{label} of [{', '.join(num(d) for d in durations)}] = {num(fn(durations))}") if durations
                        else missing("s", label, AUDIO, "no internal pauses"))
-        m["leading_silence"] = metric(first, "s", "start to first speech", AUDIO) if speech else missing("s", "VAD", AUDIO, "no speech")
-        m["trailing_silence"] = metric(t - speech[-1][1], "s", "last speech to end", AUDIO) if speech else missing("s", "VAD", AUDIO, "no speech")
-        m["response_latency"] = (metric(first, "s", "recording-onset latency (not question-response)", AUDIO)
+        m["leading_silence"] = metric(first, "s", "start to first speech", AUDIO, working=f"first speech at {num(first)} s") if speech else missing("s", "VAD", AUDIO, "no speech")
+        m["trailing_silence"] = metric(t - speech[-1][1], "s", "last speech to end", AUDIO,
+                                       working=f"{num(t)} − {num(speech[-1][1])} = {num(t - speech[-1][1])}") if speech else missing("s", "VAD", AUDIO, "no speech")
+        m["response_latency"] = (metric(first, "s", "recording-onset latency (not question-response)", AUDIO,
+                                        working=f"first speech starts at {num(first)} s" if speech else None)
                                  if speech else missing("s", "VAD", AUDIO, "no speech"))
         lengths = continuity(speech, threshold)
         m["speech_continuity"] = {**metric(len(lengths), "segments", "speech merged across gaps under the pause threshold", AUDIO),
@@ -128,7 +135,8 @@ def analyse(tokens, speech, duration, sentences, events, disputed_fillers, thres
             m[name] = missing("", "needs audio", AUDIO, NO_AUDIO)
 
     fillers = [t for t in tokens if t["filler"] and not t["uncertain"]]
-    m["filled_pauses"] = {**metric(len(fillers), "fillers", "umm, uh, ah, erm, hmm confirmed in transcript", TEXT),
+    m["filled_pauses"] = {**metric(len(fillers), "fillers", "umm, uh, ah, erm, hmm confirmed in transcript", TEXT,
+                                   working=f"F = {len(fillers)}: {', '.join(t['text'] for t in fillers) or 'none'}"),
                           "uncertain": disputed_fillers}
     m["filler_frequency"] = (ratio(len(fillers), duration, "per min", "60*F/T (confirmed only)", BOTH, 60)
                              if has_audio else missing("per min", "60*F/T", BOTH, NO_AUDIO))
@@ -145,7 +153,8 @@ def analyse(tokens, speech, duration, sentences, events, disputed_fillers, thres
     switches = language_runs(tokens)
     unlabelled = len(labelled) < n
     m["switches"] = (missing("switches", "C", TEXT, "language labels incomplete") if unlabelled or not n
-                     else metric(len(switches), "switches", "English-Hindi transitions, skipping other classes", TEXT))
+                     else metric(len(switches), "switches", "English-Hindi transitions, skipping other classes", TEXT,
+                                 working=f"C = {len(switches)}: " + ("; ".join(f"{a['text']} → {b['text']}" for a, b in switches) or "none")))
     m["switching_frequency"] = (ratio(len(switches), duration, "per min", "60*C/T", BOTH, 60)
                                 if has_audio and n and not unlabelled
                                 else missing("per min", "60*C/T", BOTH, NO_AUDIO if not has_audio else "language labels incomplete"))
@@ -170,5 +179,10 @@ def analyse(tokens, speech, duration, sentences, events, disputed_fillers, thres
                              "events": corrections}
     m["false_starts"] = {**metric(len(starts) + len(restarts), "events", "LLM false starts plus immediate restarts", BOTH),
                          "events": starts, "immediate_restarts": restarts}
-    return {"metrics": m, "pauses": pauses, "timeline": timeline,
+    inputs = {"N (words, no fillers)": n, "E (English)": english, "H (Hindi)": hindi, "U (other)": n - english - hindi,
+              "F (confirmed fillers)": len(fillers), "C (switches)": None if unlabelled or not n else len(switches)}
+    if has_audio:
+        inputs = {"T (s)": round(duration, 3), "S (s)": round(sum(e - b for b, e in speech), 3),
+                  "Q (s)": round(duration - sum(e - b for b, e in speech), 3), "P (pauses)": len(pauses), **inputs}
+    return {"metrics": m, "pauses": pauses, "timeline": timeline, "inputs": inputs,
             "note": "Faster speech or fewer pauses is not automatically better."}

@@ -31,4 +31,6 @@ export const getAttempt = async (attemptId) => (await call(`/api/attempts/${atte
 
 export const deleteAttempt = (attemptId) => call(`/api/attempts/${attemptId}`, { method: 'DELETE' }).catch(() => {});
 
+export const deleteEverything = () => call('/api/learner', { method: 'DELETE' });
+
 export const fetchSpeech = async (body) => (await call('/api/tts', { method: 'POST', body: JSON.stringify(body) })).blob();

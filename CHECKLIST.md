@@ -114,3 +114,24 @@ Also partial elsewhere: the learner can answer unclear-word questions but cannot
 
 LanguageTool, IndicLID, librosa. Sarvam-30B runs only if you set `SARVAM_30B_MODEL` (the hosted chat
 docs do not list it). Node server not deleted: parity on a real recording has not been checked.
+
+## Progress, encouragement and Hindi voice (latest brief)
+
+| Item | Status | Data | Test | Limitation |
+| --- | --- | --- | --- | --- |
+| Keep attempts (transcripts, translated and corrected versions, metrics, cards, character, tone) | Done | SQLite | test_transcription_api | |
+| Audio opt-in, play in Then vs now | Done | browser IndexedDB | voice.test.js | on that phone only |
+| Delete my attempt / Delete all my recordings | Done | SQLite, IndexedDB | test_progress, test_transcription_api | |
+| Compare with previous and first, stored | Done | stored attempts | test_progress | |
+| Hindi thought now in English | Done, needs LLM | thoughts, rethought, embeddings | test_progress | without the optional embedding model, LLM check plus code checks only |
+| Grammar concepts by ID, fix applied | Done, needs LLM | concept checks | test_progress | |
+| Effort-only praise, bigger sentences note, baseline | Done | comparison | test_progress | |
+| Then vs now | Done | stored attempts | browser check | |
+| Practice chosen from the numbers | Done | metrics | test_progress | thresholds untested |
+| English / Hindi switch, segments, English targets in English voice | Done | segments | test_progress, voice.test.js | real Sarvam voices not run |
+| Slow and Normal for English targets | Done | | voice.test.js | |
+| Say it with me | Done | Sarvam speech-to-text | voice.test.js (matching) | not tried on a real phone |
+| Hindi banned words | Done | | test_progress | list can grow |
+| Developer tabs: Progress comparison, Practice | Done | | browser check | |
+| LLM rewording of claims | Not built | | | templates used instead, so no claim can be added |
+| Romanised line under Hindi | Not built | | | optional in the brief |

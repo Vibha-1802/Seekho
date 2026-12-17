@@ -6,10 +6,23 @@ import uuid
 from .. import audio
 from ..llm.providers import analyse_with_fallback
 from ..settings import config
-from . import behaviour, feedback, guard, hinglish, linguistic, nlp, patterns, progression, semantic, speech_math
+from . import (behaviour, compare, feedback, guard, hinglish, linguistic, nlp, patterns, practice, progression, segments,
+               semantic, speech_math)
+from .embeddings import similarity as embedding_similarity
 from .tokens import build
 
 LLM_FIELDS_LEARNER = ("strength_line", "one_fix", "upgraded_answer")
+SMALL_WORDS = {"the", "and", "a", "an", "is", "am", "are", "to", "in", "of", "my", "i", "me", "it", "for", "on", "at",
+               "was", "with", "that", "this", "so", "but", "or", "be", "you", "your", "he", "she", "we", "they", "um", "uh"}
+
+
+def repeated_words(tokens):
+    """Content words she said three or more times, for gap-fill alternatives."""
+    counts = {}
+    for t in tokens:
+        if t["script"] == "latin" and not t["filler"] and len(t["key"]) > 2 and t["key"] not in SMALL_WORDS:
+            counts[t["key"]] = counts.get(t["key"], 0) + 1
+    return sorted((w for w, c in counts.items() if c >= 3), key=lambda w: -counts[w])
 
 
 class Timer:
@@ -29,7 +42,7 @@ class Timer:
 
 
 async def analyse(record, store, learner, providers, *, answers=None, confirmed=None, choice="auto",
-                  exercise="tell-me-about-yourself", similarity=None):
+                  exercise="tell-me-about-yourself", similarity=None, character=None, tone=None):
     """record: {transcription, wav or None, speech (cached VAD)}."""
     thresholds = config("thresholds")
     timer = Timer()
@@ -61,7 +74,7 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
         if not tokens or not providers:
             return None, []
         started = time.perf_counter()
-        data = {**evidence, "history": past}
+        data = {**evidence, "history": past, "repeated_words": repeated_words(tokens)}
         chosen, runs = await analyse_with_fallback(providers, choice, transcript, data)
         if chosen:
             raw = chosen["analysis"].model_dump()
@@ -112,6 +125,18 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
         config("normalisation"), thresholds, labelled, llm is not None, applied), None)
 
     cards = timer.run("feedback", lambda: feedback.cards(llm, tokens), feedback.cards(None, []))
+    cards["hindi"] = (llm or {}).get("hindi") or {}
+    chosen_practice, practice_debug = timer.run("practice", lambda: practice.choose(
+        math, mix, english.get("vocabulary", {}), seen, events, sentences, tokens, thoughts, llm, cards, transcript,
+        config("practice")), (None, {"detected": {}, "tried": []}))
+    cards["practice"] = chosen_practice
+    fix = cards.get("try_this")
+    fix_concept = next((p["id"] for p in english["patterns"]
+                        if fix and any(o["original"] == fix["original"] for o in p["occurrences"])), None)
+    base = linguistic.lemmas(tokens) if tokens else {}
+    english_lemmas = sorted({base.get(t["i"], t["key"]) for t in tokens if t["lang"] == "english" and not t["filler"]
+                             and t["key"] not in linguistic.FUNCTION_WORDS})
+    done = mix.get("metrics", {}).get("completed_english_thoughts") or {}
     current = {
         "id": attempt_id, "exercise": exercise, "created": record.setdefault("created_at", time.time()),
         "original_transcripts": {"sarvam": transcription["raw_sarvam_transcript"], "whisper": transcription["raw_whisper_transcript"]},
@@ -123,12 +148,46 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
         "introduced_words": progression.introduced_words((llm or {}).get("one_fix")),
         "concept_checks": (llm or {}).get("concept_checks", []), "word_checks": (llm or {}).get("word_checks", []),
         "rethought": (llm or {}).get("rethought", []), "feedback": cards,
+        "character": character, "tone": tone,
+        "translated_transcript": " ".join(t["meaning"] for t in thoughts) or None,
+        "corrected_transcript": cards.get("upgraded") or None,
+        "hindi_parts": [{"hindi": t["original"], "english": t["meaning"]} for t in thoughts
+                        if t.get("language") != "english" and guard.DEVANAGARI.search(t["original"])],
+        "token_langs": [{"text": t["text"], "lang": t["lang"]} for t in tokens],
+        "fix_concept": fix_concept, "english_lemmas": english_lemmas,
+        "english_words": math.get("inputs", {}).get("E (English)"),
+        "word_count": sum(1 for t in tokens if not t["filler"]),
+        "completed_english": {k: done.get(k) for k in ("numerator", "denominator", "value")},
+        "has_audio": record.get("wav") is not None,
     }
+    current["speech_features"]["long_pauses"] = (
+        sum(p["duration"] >= thresholds["long_pause_s"] for p in math["pauses"]) if speech is not None else None)
+    current["patterns"] = [{"id": p["id"], "status": p["status"], "count": p["count"],
+                            "occurrences": [{"original": o["original"], "suggested": o["suggested"]} for o in p["occurrences"]]}
+                           for p in english["patterns"]]
+    sim = similarity if similarity is not None else embedding_similarity
+    usable_sim = sim if sim("test", "test") is not None else None
+    progress_result = timer.run("comparison", lambda: compare.progress(history, current, thresholds["similarity_threshold"],
+                                                                        usable_sim), None)
+    if progress_result:
+        cards["progress"] = {k: progress_result[k] for k in ("baseline", "attempt_number", "wins", "effort", "bigger_sentences")
+                             if k in progress_result}
+        cards["progress"].update({k: progress_result[k] for k in ("message", "message_hi") if k in progress_result})
+    cards["segments"] = timer.run("segments", lambda: segments.build(cards), {})
+    for problem in segments.check(cards.get("segments", {}), cards, transcript):
+        guard_log.append({"target": "segments", "action": "flagged", "reason": problem})
     all_events = store.events(learner)
     extra = {"similarity": similarity} if similarity else {}
     progress = timer.run("progression", lambda: progression.compute(
         history, current, all_events, thresholds["similarity_threshold"], **extra), {})
     store.save_attempt(attempt_id, learner, exercise, current, created=current["created"])
+    for rec in (progress_result or {}).get("records", []):
+        store.save_comparison(learner, attempt_id, rec["other"], rec["kind"], rec)
+    first = history[0] if history else current
+    then_now = {"then": {k: first.get(k) for k in ("id", "created", "confirmed_transcript", "reconciled_transcript",
+                                                     "hindi_parts", "token_langs", "has_audio")},
+                "now": {k: current.get(k) for k in ("id", "created", "confirmed_transcript", "reconciled_transcript",
+                                                     "hindi_parts", "token_langs", "has_audio")}} if history else None
 
     limitations = ["Agreement between engines is not accuracy.", "Thresholds and weights are untested assumptions."]
     if llm is None:
@@ -163,4 +222,6 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
         "llm": {"provider": chosen["provider"] if chosen else None, "runs": runs},
         "guard_log": guard_log,
         "tokens": [{k: t[k] for k in ("i", "text", "lang", "pos", "uncertain", "start_ms", "end_ms")} for t in tokens],
+        "progress_comparison": {**(progress_result or {}), "then_vs_now": then_now},
+        "practice_selection": {"chosen": (chosen_practice or {}).get("kind"), **practice_debug},
     }

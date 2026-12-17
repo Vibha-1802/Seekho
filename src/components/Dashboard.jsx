@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { getAttempt } from '../services/analysis.js';
 
-const TABS = ['Grammar', 'Math and speech', 'Hindi-English', 'Meaning', 'Behaviour', 'Progression', 'Patterns', 'Saved'];
+const TABS = ['Grammar', 'Math and speech', 'Hindi-English', 'Meaning', 'Behaviour', 'Progression', 'Patterns', 'Progress comparison', 'Practice', 'Saved'];
 
 const show = (v) => {
   if (v === null || v === undefined) return 'unavailable';
@@ -22,17 +22,63 @@ function Table({ head, rows }) {
   );
 }
 
+// Recomputed here, in the browser, from the inputs the server sent: a second, independent check.
+function check(m) {
+  if (m?.scale === undefined || m.value === null || m.value === undefined || !m.denominator) return '';
+  const again = (m.scale * m.numerator) / m.denominator;
+  return Math.abs(again - m.value) < 0.001 ? `✓ ${again.toFixed(3)}` : `✗ browser gets ${again.toFixed(3)}`;
+}
+
 const Metrics = ({ values }) => (
   <Table
-    head={['Name', 'Value', 'Unit', 'Status', 'From', 'How']}
-    rows={Object.entries(values ?? {}).map(([name, m]) => [name, m?.value, m?.unit ?? '', m?.reason ?? m?.status ?? '', m?.source ?? '',
-      m?.denominator !== undefined ? `${m.method ?? ''} (${m.numerator}/${m.denominator})` : m?.method ?? ''])}
+    head={['Name', 'Value', 'Unit', 'Worked out with your numbers', 'Recheck', 'Status', 'Formula', 'From']}
+    rows={Object.entries(values ?? {}).filter(([, m]) => m && typeof m === 'object' && 'value' in m)
+      .map(([name, m]) => [name, m.value, m.unit ?? '', m.working ?? '', check(m), m.reason ?? m.status ?? '', m.method ?? '', m.source ?? ''])}
   />
 );
 
 const Raw = ({ title, value }) => (
   <details><summary>{title}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>
 );
+
+function Progress({ progress }) {
+  if (!progress || progress.baseline || !progress.records?.length) {
+    return <p>First attempt: baseline only, no comparison. {progress?.message}</p>;
+  }
+  return (
+    <>
+      {progress.records.map((r) => (
+        <div key={r.kind}>
+          <h4>Against the {r.kind} attempt ({r.other})</h4>
+          <Table head={['Measure', 'Then', 'Now', 'Change', 'Unit', 'Status']}
+            rows={Object.entries(r.metrics).map(([k, m]) => [k, m.then, m.now, m.working ?? '', m.unit, m.reason ?? m.status])} />
+          <Table head={['Grammar (by concept ID)', 'Concepts']} rows={[
+            ['Corrected (had a chance, used correctly)', r.grammar.corrected.map((c) => `${c.id} (${c.phrase ?? ''})`).join(', ')],
+            ['Still present', r.grammar.still_present.join(', ')],
+            ['New', r.grammar.new.join(', ')],
+            ['No comparable chance (not counted as learned)', r.grammar.no_comparable_opportunity.join(', ')],
+            ['Pattern occurrences then → now', `${r.grammar.occurrences.then} → ${r.grammar.occurrences.now}`],
+          ]} />
+          <Table head={['Item', 'Value']} rows={[
+            ['Fix from then', `${r.fix_from_then.status}: ${r.fix_from_then.phrase ?? ''} (${r.fix_from_then.evidence ?? r.fix_from_then.reason ?? ''})`],
+            ['Completed English sentences', `${r.completed_english.then} of ${r.completed_english.attempted_then} → ${r.completed_english.now} of ${r.completed_english.attempted_now}`],
+            ['English words', `${r.english_words.then} → ${r.english_words.now}`],
+            ['New English words', `${r.vocabulary.new_english_words.join(', ')} (${r.vocabulary.note})`],
+            ['Topics', `${r.topics.then.join(', ')} → ${r.topics.now.join(', ')}`],
+          ]} />
+          <Table head={['Hindi then', 'Now', 'Similarity', 'LLM: meaning kept', 'Verification', 'Counts as a win']}
+            rows={r.hindi_to_english.map((h) => [h.then, h.now, h.similarity, h.llm_meaning_kept, h.verification, h.counts])} />
+        </div>
+      ))}
+      <h4>Claims on the card (built in code) and the data behind each</h4>
+      <Table head={['Shown', 'Type', 'Since', 'Text', 'Data']}
+        rows={(progress.candidates ?? []).concat(progress.effort ?? []).map((c) => [
+          (progress.wins ?? []).includes(c) || (progress.wins ?? []).some((w) => w.text === c.text) || (!progress.wins?.length && c.type === 'effort'),
+          c.type, c.since, c.text, c.data])} />
+      <p>Bigger sentences note: {String(progress.bigger_sentences)}</p>
+    </>
+  );
+}
 
 // Read back from the database, so you see what was really stored, not what the screen holds.
 function Saved({ attemptId }) {
@@ -101,6 +147,8 @@ export default function Dashboard({ result }) {
     ),
     () => (
       <>
+        <h4>The inputs every formula uses</h4>
+        <Table head={['Symbol', 'Value']} rows={Object.entries(math.inputs ?? {})} />
         <Timeline timeline={math.timeline} />
         <Metrics values={math.metrics} />
         <Raw title="Pauses" value={math.pauses} />
@@ -142,17 +190,17 @@ export default function Dashboard({ result }) {
         <h4>Recommended next opportunity</h4>
         <p>{result.recommended_learning_opportunity?.label ?? 'none'} {show(result.recommended_learning_opportunity?.why ?? '')}</p>
         <h4>Support indices (heuristic, internal only)</h4>
-        <Table head={['Index', 'Value', 'Coverage', 'Contributions', 'Missing', 'Note']}
-          rows={Object.entries(result.learner_support_indices).map(([k, v]) => [k, v.value, v.coverage, v.weighted_contributions,
+        <Table head={['Index', 'Value', 'Worked out with your numbers', 'Missing', 'Note']}
+          rows={Object.entries(result.learner_support_indices).map(([k, v]) => [k, v.value, v.working ?? '',
             v.missing_features.join(', '), v.reason ?? ''])} />
         <h4>Feature vector</h4>
-        <Table head={['Feature', 'Raw', 'Normalised', 'Unit', 'Source']}
-          rows={Object.entries(result.feature_vector).map(([k, v]) => [k, v.raw, v.normalised, v.unit, v.source])} />
+        <Table head={['Feature', 'Raw', 'Normalised', 'Worked out', 'Unit', 'Source']}
+          rows={Object.entries(result.feature_vector).map(([k, v]) => [k, v.raw, v.normalised, v.working ?? '', v.unit, v.source])} />
         <h4>Proportions and Bayesian estimates</h4>
-        <Table head={['Event', 'k', 'n', 'Observed', 'Posterior mean', '95% interval', 'Caveat']}
+        <Table head={['Event', 'k', 'n', 'Observed', 'Posterior mean', 'Worked out', '95% interval', 'Caveat']}
           rows={Object.entries(result.bayesian_estimates).filter(([k]) => k !== 'F_recurring_grammar')
             .concat(Object.entries(result.bayesian_estimates.F_recurring_grammar ?? {}))
-            .map(([k, v]) => [k, v.k, v.n, v.raw, v.mean, v.credible_interval_95?.map((n) => n.toFixed(2)).join(' to '), v.caveat])} />
+            .map(([k, v]) => [k, v.k, v.n, v.raw, v.mean, v.working ?? '', v.credible_interval_95?.map((n) => n.toFixed(2)).join(' to '), v.caveat])} />
         <details>
           <summary>How was this calculated?</summary>
           <p>Normalised = clip((raw − lower) ÷ (upper − lower), 0, 1), bounds in backend/config/normalisation.json.</p>
@@ -160,6 +208,16 @@ export default function Dashboard({ result }) {
           <p>Index = Σ(weight × value) ÷ Σ(weight), over available features only; needs the minimum coverage. Weights in pattern_weights.json.</p>
           <pre>{JSON.stringify({ indices: result.learner_support_indices, proportions: result.conditional_proportions }, null, 2)}</pre>
         </details>
+      </>
+    ),
+    () => <Progress progress={result.progress_comparison} />,
+    () => (
+      <>
+        <p>Chosen: {result.practice_selection?.chosen ?? 'none'}</p>
+        <Table head={['Issue', 'Numbers that triggered it']} rows={Object.entries(result.practice_selection?.detected ?? {})} />
+        <Table head={['Tried in order', 'Evidence', 'Had material']} rows={(result.practice_selection?.tried ?? []).map((t) => [t.kind, t.evidence, t.offered])} />
+        <Raw title="Practice card" value={result.feedback.practice} />
+        <Raw title="Voice segments (English and Hindi)" value={result.feedback.segments} />
       </>
     ),
     () => <Saved attemptId={result.attempt_id} />,

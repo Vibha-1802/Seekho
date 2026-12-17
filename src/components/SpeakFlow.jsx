@@ -1,5 +1,6 @@
 // Prompt, recording and review. Leaving this flow discards the recording.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCoach } from '../context/CoachContext.jsx';
 import { createRecorder, microphoneSupported } from '../services/audio/recorder.js';
 import { SAMPLE_RATE } from '../services/audio/wav.js';
 import { forgetRecording, getAvailability, postReconcile } from '../services/transcription/api.js';
@@ -31,6 +32,9 @@ export default function SpeakFlow({ onBack, onBusy }) {
   const [streams, setStreams] = useState([]);
   const [transcripts, setTranscripts] = useState([]);
   const [audioUrl, setAudioUrl] = useState('');
+  const [audioBlob, setAudioBlob] = useState(null);
+  const { character, selectedTone } = useCoach();
+  const who = { character_id: character.id, tone: selectedTone };
   const [retrying, setRetrying] = useState(false);
   const [logs, setLogs] = useState([]);
   const [analysis, setAnalysis] = useState(null); // { result, demo }
@@ -82,6 +86,7 @@ export default function SpeakFlow({ onBack, onBusy }) {
     if (run.current.id !== id) return;
     setTranscripts(results);
     setAudioUrl(URL.createObjectURL(blob));
+    setAudioBlob(blob);
     setStage('review');
     const words = results[0];
     if (words?.upload && words.fullText) {
@@ -89,8 +94,8 @@ export default function SpeakFlow({ onBack, onBusy }) {
       const promise = words.upload
         .then((saved) => { if (saved) setTranscripts((all) => all.map((t, i) => (i ? t : { ...t, saved }))); return saved; })
         .then((saved) => analyseAttempt(saved
-          ? { recording_id: saved.recording_id, confirmed_transcript: words.fullText, provider }
-          : { transcript: words.fullText, provider })
+          ? { recording_id: saved.recording_id, confirmed_transcript: words.fullText, provider, ...who }
+          : { transcript: words.fullText, provider, ...who })
           .then((result) => ({ result, demo: saved ? false : 'words' })))
         .catch((error) => {
           log(`feedback: ${error.message}`);
@@ -188,7 +193,7 @@ export default function SpeakFlow({ onBack, onBusy }) {
     setThinking(true);
     setFeedbackError('');
     try {
-      const result = await analyseAttempt({ ...body, provider });
+      const result = await analyseAttempt({ ...who, ...body, provider });
       if (run.current.id !== id) return;
       setAnalysis({ result, demo });
       setStage('feedback');
@@ -208,6 +213,7 @@ export default function SpeakFlow({ onBack, onBusy }) {
     setThinking(false);
     discard();
     setAudioUrl('');
+    setAudioBlob(null);
     setTranscripts([]);
     setStreams([]);
     setRetrying(false);
@@ -237,6 +243,8 @@ export default function SpeakFlow({ onBack, onBusy }) {
         <FeedbackCards
           result={analysis.result}
           demo={analysis.demo}
+          audioBlob={audioBlob}
+          onDeleteAll={() => { forgetRecording(); reset('All your recordings and attempts are deleted.'); }}
           onAgain={() => reset('')}
           onDone={() => (analysis.demo === true ? reset('') : onBack())}
           onDelete={async () => {

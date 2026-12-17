@@ -32,3 +32,5 @@ class AnalysisResponse(BaseModel):
     llm: dict
     guard_log: list
     tokens: list
+    progress_comparison: dict = {}
+    practice_selection: dict = {}

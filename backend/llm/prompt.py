@@ -22,7 +22,11 @@ Rules:
 - Speak to her directly as "you". Never write "the learner", "she" or "her".
 - All learner-facing text is warm and simple. Never use: wrong, mistake, error, bad, fail, incorrect, poor.
 - strength_line: one specific, genuine strength in one short sentence.
-- concept_checks, word_checks, rethought: only for the items in DATA.history.
+- concept_checks, word_checks, rethought: only for the items in DATA.history. In rethought, "against" says which list previous_id points into: "previous" for previous_thoughts, "first" for first_thoughts.
+- hindi: strength, why and next_step again in simple, warm Hindi (Devanagari) for a learner who prefers Hindi explanations. Do not include the English phrase she should say; the app adds it in an English voice. Never use गलत, ग़लत, ग़लती, गलती, बुरा, असफल, फेल, खराब.
+- practice.alternatives: only for words in DATA.repeated_words: 2 or 3 simple English words or phrases with the same meaning that fit her sentence.
+- practice.idea_prompts: 3 short English sentence starters ending in "___" about parts of "Tell me about yourself" she did not talk about.
+- practice.example_sentences: 2 or 3 short, correct English sentences that use only her own facts.
 - Before setting meaning_kept, compare names, places, negation and tense. A changed personal fact is information_changed.
 """
 

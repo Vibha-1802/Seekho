@@ -23,9 +23,11 @@ def history_for_llm(history):
         return {}
     concepts = sorted({p["id"] for a in history for p in a.get("patterns", [])})
     words = sorted({w for a in history for w in a.get("introduced_words", [])})
-    thoughts = [{"id": i, "original": t["original"], "meaning": t["meaning"]}
-                for i, t in enumerate(history[-1].get("thoughts", []))]
-    return {"concept_ids": concepts, "introduced_words": words, "previous_thoughts": thoughts}
+    listed = lambda a: [{"id": i, "original": t["original"], "meaning": t["meaning"]} for i, t in enumerate(a.get("thoughts", []))]
+    out = {"concept_ids": concepts, "introduced_words": words, "previous_thoughts": listed(history[-1])}
+    if len(history) > 1:
+        out["first_thoughts"] = listed(history[0])
+    return out
 
 
 def introduced_words(fix):
@@ -92,6 +94,8 @@ def meaning_measures(history, current, threshold, similarity=embedding_similarit
     now = current.get("thoughts", [])
     pairs, unavailable = [], False
     for r in current.get("rethought", []):
+        if r.get("against", "previous") != "previous":
+            continue
         if r["previous_id"] >= len(previous) or r["current_id"] >= len(now) or r["information_changed"]:
             continue
         before, after = previous[r["previous_id"]], now[r["current_id"]]

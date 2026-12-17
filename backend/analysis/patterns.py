@@ -4,7 +4,7 @@ Everything here is a heuristic on observed events, not a trained classifier.
 """
 from scipy.stats import beta
 
-from .common import metric
+from .common import metric, num
 from .tokens import find, lexical, span_info
 
 CORRELATION_NOTE = "Speech events within one recording are likely correlated, so intervals are too narrow."
@@ -18,6 +18,8 @@ def smooth(k, n, alpha=1.0, b=1.0):
                 "credible_interval_95": None, "prior": prior, "caveat": "No observations; prior shown only."}
     pa, pb = k + alpha, n - k + b
     return {"k": k, "n": n, "status": "ok", "raw": k / n, "prior": prior, "posterior": {"alpha": pa, "beta": pb},
+            "working": f"observed {k} ÷ {n} = {num(k / n)}; smoothed ({k} + {num(alpha)}) ÷ ({n} + {num(alpha)} + {num(b)}) "
+                       f"= {num(pa)} ÷ {num(pa + pb)} = {num(pa / (pa + pb))}",
             "mean": pa / (pa + pb), "credible_interval_95": [float(beta.ppf(q, pa, pb)) for q in (0.025, 0.975)],
             "caveat": ("Very small sample. " if n < 10 else "") + CORRELATION_NOTE}
 
@@ -25,6 +27,7 @@ def smooth(k, n, alpha=1.0, b=1.0):
 def proportion(definition, k, n, excluded, evidence, limitation):
     return {"definition": definition, "numerator": k, "denominator": n, "excluded_uncertain": excluded,
             "observed_proportion": k / n if n else None, "sample_size": n,
+            "working": f"{k} ÷ {n} = {num(k / n)}" if n else f"{k} ÷ 0: no observations",
             "status": "ok" if n else "unavailable", "evidence": evidence, "limitations": limitation}
 
 
@@ -77,7 +80,14 @@ def normalise(value, bounds):
 
 def feature(name, raw, unit, source, bounds, evidence=(), limitation=""):
     norm = None if raw is None else (normalise(raw, bounds[name]) if name in bounds else min(1.0, max(0.0, raw)))
-    return {"raw": raw, "normalised": norm, "unit": unit, "source": source, "available": raw is not None,
+    if raw is None:
+        working = "no evidence"
+    elif name in bounds:
+        low, high = bounds[name]
+        working = f"clip(({num(raw)} − {num(low)}) ÷ ({num(high)} − {num(low)})) = {num(norm)}"
+    else:
+        working = f"already a 0–1 share: {num(norm)}"
+    return {"raw": raw, "normalised": norm, "working": working, "unit": unit, "source": source, "available": raw is not None,
             "evidence": list(evidence), "limitations": limitation}
 
 
@@ -165,7 +175,10 @@ def support_index(name, weights, features, min_coverage, enough_words):
     coverage = available / total if total else 0
     ok = coverage >= min_coverage and enough_words and available > 0
     contributions = {k: w * features[k]["normalised"] / available for k, w in used.items()} if ok else {}
-    return {"value": sum(contributions.values()) if ok else None, "status": "ok" if ok else "unavailable",
+    terms = " + ".join(f"{num(w)} × {num(features[k]['normalised'])}" for k, w in used.items())
+    working = (f"({terms}) ÷ {num(available)} = {num(sum(contributions.values()))}; coverage {num(available)} ÷ {num(total)} = {num(coverage)}"
+               if ok else f"coverage {num(available)} ÷ {num(total)} = {num(coverage)}")
+    return {"value": sum(contributions.values()) if ok else None, "status": "ok" if ok else "unavailable", "working": working,
             "reason": None if ok else "not enough words" if not enough_words else "coverage below the minimum",
             "features_used": {k: {"raw": features[k]["raw"], "normalised": features[k]["normalised"], "weight": w}
                               for k, w in used.items()},

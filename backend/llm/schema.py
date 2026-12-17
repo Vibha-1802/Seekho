@@ -83,8 +83,27 @@ class WordCheck(BaseModel):
 class Rethought(BaseModel):
     previous_id: int
     current_id: int
+    against: Literal["previous", "first"] = "previous"
     meaning_kept: bool
     information_changed: bool = False
+
+
+class HindiText(BaseModel):
+    """The same explanations in simple Hindi. English target phrases are added by code."""
+    strength: str = ""
+    why: str = ""
+    next_step: str = ""
+
+
+class Alternative(BaseModel):
+    word: str
+    options: list[str] = Field(default_factory=list)
+
+
+class PracticeMaterial(BaseModel):
+    alternatives: list[Alternative] = Field(default_factory=list)
+    idea_prompts: list[str] = Field(default_factory=list)
+    example_sentences: list[str] = Field(default_factory=list)
 
 
 class Analysis(BaseModel):
@@ -109,3 +128,5 @@ class Analysis(BaseModel):
     concept_checks: list[ConceptCheck] = Field(default_factory=list)
     word_checks: list[WordCheck] = Field(default_factory=list)
     rethought: list[Rethought] = Field(default_factory=list)
+    hindi: Optional[HindiText] = None
+    practice: Optional[PracticeMaterial] = None
