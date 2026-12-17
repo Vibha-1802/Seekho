@@ -233,49 +233,6 @@
       }
     },
     {
-      "id": "billi",
-      "name": "Billi",
-      "role": "Curious cat",
-      "oneLine": "Soft-spoken, curious and never pushy.",
-      "personality": "Billi speaks quietly, asks gentle questions and waits as long as you like.",
-      "catchphrase": "Purr... tell me more?",
-      "color": "#BFE3D0",
-      "art": "cat",
-      "voice": {
-        "pitch": 1.6,
-        "rate": 0.85,
-        "gender": "female"
-      },
-      "samples": {
-        "greeting": "Meow. I am curious, what did you do today?",
-        "thinking": "Purr... I am wondering about that.",
-        "cheering": "Ooh, purr. I liked hearing that.",
-        "encouraging": "We can sit quietly first. Try when you like."
-      },
-      "defaultStrength": "I liked hearing your voice.",
-      "tones": {
-        "gentle": {
-          "opener": "Purr... that was lovely.",
-          "try": "Maybe, if you like, try '{better}' instead of '{yours}'.",
-          "closer": "No rush. I will wait."
-        },
-        "playful": {
-          "opener": "Meow, my ears perked up!",
-          "try": "Here is a little yarn ball: try '{better}' instead of '{yours}'.",
-          "closer": "Purr... tell me more?"
-        },
-        "energetic": {
-          "opener": "Purrfect, my whiskers are dancing!",
-          "try": "Let's pounce on one thing: try '{better}' instead of '{yours}'.",
-          "closer": "Meow, I am so curious to hear it!"
-        }
-      },
-      "avatar": {
-        "type": "component",
-        "component": "PlaceholderAvatar"
-      }
-    },
-    {
       "id": "bruno",
       "name": "Bruno",
       "role": "Cheerleader dog",

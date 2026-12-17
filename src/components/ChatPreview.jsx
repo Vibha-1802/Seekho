@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import data from '../data/characters.json';
 import { useCoach } from '../context/CoachContext.jsx';
 import { getFeedback } from '../utils/getFeedback.js';
+import { speakingExpression, usePlayback } from '../utils/usePlayback.js';
 import Avatar from './Avatar.jsx';
 import FeedbackText from './FeedbackText.jsx';
 import HearButton from './HearButton.jsx';
@@ -17,6 +18,10 @@ function Reply() {
   const [step, setStep] = useState(0);
   const feedback = getFeedback(character.id, selectedTone, data.demo.baseMessage);
 
+  const playback = usePlayback();
+  const reading = playback?.key === `${character.id}/${selectedTone}/feedback`;
+  const expression = reading ? speakingExpression(playback.progress) : STEPS[step];
+
   useEffect(() => {
     if (step >= STEPS.length - 1) return undefined;
     const timer = setTimeout(() => setStep(step + 1), DELAY);
@@ -26,7 +31,7 @@ function Reply() {
   return (
     <>
       <div className="row">
-        <Avatar key={STEPS[step]} character={character} expression={STEPS[step]} className="pop" />
+        <Avatar key={expression} character={character} expression={expression} className="pop" />
         <div className="bubble coach" aria-live="polite">
           {step === 0 ? (
             <p className="note">{character.name} is thinking…</p>
@@ -42,7 +47,7 @@ function Reply() {
         </div>
       </div>
       <div className="actions">
-        <HearButton text={feedback.text} />
+        <HearButton text={feedback.text} messageId="feedback" />
         <button type="button" className="secondary" onClick={() => setStep(0)}>Play again</button>
         <TooHardButton />
       </div>

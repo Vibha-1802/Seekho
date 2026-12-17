@@ -6,9 +6,9 @@ import { getFeedback, isSafe } from '../src/utils/getFeedback.js';
 const base = data.demo.baseMessage;
 const all = data.characters.flatMap((c) => data.tones.map((t) => [c, t.id]));
 
-test('6 characters x 3 tones give 18 different wordings', () => {
+test('5 characters x 3 tones give 15 different wordings', () => {
   const texts = new Set(all.map(([c, t]) => getFeedback(c.id, t, base).text));
-  assert.equal(texts.size, 18);
+  assert.equal(texts.size, 15);
 });
 
 test('strength comes first and the fix is kept', () => {

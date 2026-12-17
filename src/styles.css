@@ -88,11 +88,6 @@ button:disabled { opacity: 0.55; cursor: default; }
 .role { color: var(--soft-ink); }
 .catchphrase { font-family: var(--display); font-size: 1.25rem; margin-top: 0.5rem; }
 
-.expressions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
-.expressions button { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem; font-size: 0.9375rem; }
-.expressions .avatar { width: 2.75rem; height: 2.75rem; }
-.expressions button[aria-pressed='true'] { border-color: var(--primary); background: var(--primary-soft); }
-
 .segmented { display: flex; gap: 0.25rem; padding: 0.25rem; border-radius: 2rem; background: var(--primary-soft); }
 .segmented button { flex: 1; padding-inline: 0.5rem; background: transparent; }
 .segmented button[aria-pressed='true'] { background: var(--primary); color: #fff; }
@@ -159,9 +154,6 @@ button:disabled { opacity: 0.55; cursor: default; }
   }
   .panel > * { flex: none; }
   .panel .segmented button { padding-inline: 0.25rem; }
-}
-@media (min-width: 48rem) and (max-width: 63.99rem) {
-  .expressions button { flex-direction: column; gap: 0.25rem; padding-inline: 0.25rem; font-size: 0.875rem; }
 }
 @media (min-width: 64rem) {
   .layout { grid-template-columns: minmax(0, 1fr) 26rem; gap: 2rem; padding: 2rem; }

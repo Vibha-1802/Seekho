@@ -1,0 +1,109 @@
+{
+  "provider": "sarvam",
+  "model": "bulbul:v3",
+  "codec": "mp3",
+  "sampleRate": 22050,
+  "audioRoot": "audio",
+  "library": {
+    "tones": [
+      "gentle"
+    ],
+    "messages": [
+      "introduction",
+      "feedback"
+    ]
+  },
+  "tones": {
+    "gentle": {
+      "pace": 0.88,
+      "temperature": 0.45
+    },
+    "playful": {
+      "pace": 1.0,
+      "temperature": 0.75
+    },
+    "energetic": {
+      "pace": 1.12,
+      "temperature": 0.85
+    }
+  },
+  "characters": {
+    "didi": {
+      "audioDir": "didi",
+      "speaker": "ishita",
+      "paceScale": 0.97,
+      "v4Speaker": "ishita_enhi_companion",
+      "audition": {
+        "displayText": "Arre wah! Tumne bahut accha bola. Ab ek baar try karein, 'I live in Jaipur'.",
+        "speechText": "अरे वाह! तुमने बहुत अच्छा बोला। अब एक बार try करें, 'I live in Jaipur'."
+      }
+    },
+    "bhaiya": {
+      "audioDir": "bhaiya",
+      "speaker": "ratan",
+      "paceScale": 0.95,
+      "v4Speaker": "ratan_hi_latenight_warm",
+      "audition": {
+        "displayText": "Koi jaldi nahi. Aaram se bolo, hum ek step at a time practise karenge.",
+        "speechText": "कोई जल्दी नहीं। आराम से बोलो, हम एक step at a time practise करेंगे।"
+      }
+    },
+    "pari": {
+      "audioDir": "pari",
+      "speaker": "simran",
+      "paceScale": 1.05,
+      "v4Speaker": "simran_enhi_companion",
+      "audition": {
+        "displayText": "Heyy! Aaj kya hua? Chalo, mujhe English mein batao, it'll be fun!",
+        "speechText": "Heyy! आज क्या हुआ? चलो, मुझे English में बताओ, it'll be fun!"
+      }
+    },
+    "buddy": {
+      "audioDir": "student-buddy",
+      "speaker": "aditya",
+      "paceScale": 1.0,
+      "v4Speaker": "aditya_hi_conversational",
+      "audition": {
+        "displayText": "Yaar, main bhi seekh raha hoon. Let's try together, theek hai?",
+        "speechText": "यार, मैं भी सीख रहा हूँ। Let's try together, ठीक है?"
+      }
+    },
+    "bruno": {
+      "audioDir": "bruno",
+      "speaker": "shubh",
+      "paceScale": 1.08,
+      "v4Speaker": "shubh_enhi_ads",
+      "audition": {
+        "displayText": "Woof woof! Kya baat hai! You did it, ek baar aur!",
+        "speechText": "वूफ़ वूफ़! क्या बात है! You did it, एक बार और!"
+      }
+    }
+  },
+  "speech": {
+    "Namaste! Aaj thoda English bolein?": "नमस्ते! आज थोड़ा English बोलें?",
+    "Hmm, ek minute.": "Hmm, एक minute.",
+    "Arre wah!": "अरे वाह!",
+    "Koi baat nahi.": "कोई बात नहीं।",
+    "Bahut accha.": "बहुत अच्छा।",
+    "Aaram se. Main hoon na.": "आराम से। मैं हूँ ना।",
+    "Arre wah, meri superstar!": "अरे वाह, मेरी superstar!",
+    "Ek chhota sa twist:": "एक छोटा सा twist:",
+    "Chalo, one more round?": "चलो, one more round?",
+    "Shabash!": "शाबाश!",
+    "Ab next level:": "अब next level:",
+    "You can do it, bilkul!": "You can do it, बिल्कुल!",
+    "Chalo, we will practise": "चलो, we will practise",
+    "Ek baar aur, slowly.": "एक बार और, slowly.",
+    "Ek step at a time.": "एक step at a time.",
+    "Dekha? Easy hai.": "देखा? Easy है।",
+    "Heyy! Batao,": "Heyy! बताओ,",
+    "Arre, it's okay yaar.": "अरे, it's okay यार।",
+    "No stress, yaar.": "No stress, यार।",
+    "Chill yaar, we got this!": "Chill यार, we got this!",
+    "WOOF WOOF!": "वूफ़ वूफ़!",
+    "Woof woof!": "वूफ़ वूफ़!",
+    "Woof!": "वूफ़!",
+    "WOOF!": "वूफ़!",
+    "Soft woof.": "Soft वूफ़।"
+  }
+}

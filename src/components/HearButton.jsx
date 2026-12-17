@@ -1,12 +1,28 @@
+import { useEffect } from 'react';
 import { useCoach } from '../context/CoachContext.jsx';
-import { canSpeak, speak } from '../utils/speak.js';
+import { canPlay, getPlayback, speak, stopSpeaking } from '../utils/speak.js';
+import { usePlayback } from '../utils/usePlayback.js';
 
-export default function HearButton({ text }) {
+// clipTone pins a line whose words are the same in every tone to one clip.
+export default function HearButton({ text, messageId, clipTone }) {
   const { character, tone } = useCoach();
-  if (!canSpeak()) return <p className="note">This browser cannot read aloud. You can still read along.</p>;
+  const playback = usePlayback();
+  const key = `${character.id}/${clipTone ?? tone.id}/${messageId}`;
+  const playing = playback?.key === key;
+
+  // Stop this line if it leaves the screen or changes.
+  useEffect(() => () => {
+    if (getPlayback()?.key === key) stopSpeaking();
+  }, [key]);
+
+  if (!canPlay(key, text)) return <p className="note">Voice is available in the Gentle tone.</p>;
   return (
-    <button type="button" className="primary" onClick={() => speak(text, character, tone)}>
-      Hear me
+    <button
+      type="button"
+      className="primary"
+      onClick={() => (playing ? stopSpeaking() : speak({ key, text }))}
+    >
+      {playing ? 'Stop' : 'Hear me'}
     </button>
   );
 }

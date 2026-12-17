@@ -1,7 +1,7 @@
 # Didi: a judgment-free English speaking coach (Phase 1)
 
-The character system for Seekho's speaking coach: six coaches, three tones,
-four expressions, read-aloud preview and a chat preview. Sample lines are mock
+The character system for Seekho's speaking coach: five coaches, three tones,
+four avatar expressions, read-aloud preview and a chat preview. Sample lines are mock
 data. There is no voice recording, speech analysis, backend or login.
 
 ## Setup
@@ -16,13 +16,62 @@ You need Node.js 20.19 or newer (22.12 or newer on the 22 line).
 
 To try it on a phone on the same Wi-Fi: `npm run dev -- --host`.
 
+## Character voices (Sarvam AI)
+
+Voices are generated once with Sarvam's Bulbul model and played from
+`public/audio/`. The app never calls Sarvam, and needs no key to run.
+
+1. Create a key in the Sarvam dashboard.
+2. Copy `.env.example` to `.env` (next to `package.json`) and set
+   `SARVAM_API_KEY=your_key`. Git ignores `.env`.
+3. `npm run audio:estimate` shows the files, characters and cost. No API calls.
+4. `npm run audio:audition` makes five clips in `auditions/`. Listen to them.
+5. When happy, `npm run audio:generate -- --approved` makes the library: an
+   introduction and a feedback clip per coach, in the Gentle tone (10 clips).
+   Only these two lines have audio. The greeting plays in any tone. In
+   Playful and Energetic the feedback message shows as text, with a note that voice is available in Gentle. To generate more, add to
+   `library` in `src/data/voices.json`.
+6. Commit `public/audio/` and `src/data/audioManifest.json`.
+
+| Coach | v3 speaker | How Sarvam describes it | v4 Flash persona to compare |
+| --- | --- | --- | --- |
+| Didi | ishita | polished, articulate | ishita_enhi_companion |
+| Bhaiya | ratan | rich, mature | ratan_hi_latenight_warm (Hindi persona) |
+| Pari | simran | rich, mature | simran_enhi_companion |
+| Student Buddy | aditya | modern, crisp | aditya_hi_conversational |
+| Bruno | shubh | confident, bold | shubh_enhi_ads |
+
+Settings are in `src/data/voices.json`:
+
+- `speaker`, `paceScale`, `audioDir` per coach; `pace` and `temperature` per
+  tone. Only pace and temperature are sent (pitch and loudness are left out,
+  because Sarvam's pages disagree on whether v3 supports them).
+- `speech` maps each Romanised Hindi phrase to Devanagari. The screen keeps the
+  Romanised text. Add an entry when you add a Hindi phrase.
+
+Existing files are never regenerated on their own. After changing text or a
+voice, the script lists what is out of date; add `--force` (and, to limit cost,
+`--character=pari`) to replace them. If on-screen text no longer matches a
+clip, that line has no audio until you regenerate it.
+
+To compare the newer model on the audition lines only:
+`npm run audio:audition -- --model=bulbul:v4-flash`. Using v4 for the whole
+library means setting `model` and each `speaker` in `voices.json` to v4 values.
+
+Sources: [models](https://docs.sarvam.ai/api/getting-started/models/bulbul),
+[voices](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices),
+[REST API](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/rest-api),
+[pricing](https://docs.sarvam.ai/api/getting-started/pricing)
+(checked 17 December 2026).
+
 ## How it fits together
 
 | Path | What it holds |
 | --- | --- |
 | `src/data/characters.json` | All character text, tones, colours, voice settings, avatar setting, demo message, blocked words |
 | `src/utils/getFeedback.js` | `getFeedback(characterId, tone, baseMessage)` |
-| `src/utils/speak.js` | Web Speech API preview |
+| `src/utils/speak.js` | Plays the local clips |
+| `src/data/voices.json`, `scripts/` | Voice settings and audio generation |
 | `src/context/CoachContext.jsx` | Selected character and tone |
 | `src/components/` | Screens and controls |
 
@@ -70,16 +119,17 @@ need a player added to `Avatar.jsx`.
 - Character names, lines and Hinglish are first drafts. A Hindi speaker who
   knows the learners should review them.
 - The choice of coach and tone is not saved after the page is closed.
-- Read-aloud voices come from the learner's device. The app prefers an Indian
-  English voice and guesses male or female from the voice's name, so some
-  devices may give Bhaiya or Bruno a female voice. Pitch and rate still differ.
-  Hindi words in Roman script may be pronounced oddly.
+- Sample lines have the same words in every tone; their clips differ in pace
+  and temperature.
+- There is no browser-voice fallback.
+- The character screen shows the greeting and the tip. The other expression
+  sample lines remain in `characters.json` but are not shown.
 
 ## Checked
 
 In headless Chromium at 320, 375, 700, 768 and 1280px: no sideways page scroll
-and no button smaller than 48px. Speech was checked by recording what was sent
-to the browser, not by listening. It has not been tried on a real phone.
+and no button smaller than 48px. Playback, stop and switching were
+tested with the generated Sarvam clips. It has not been tried on a real phone.
 
 ## Asset licenses
 

@@ -10,7 +10,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test",
+    "audio:estimate": "node scripts/generate-audio.js estimate",
+    "audio:audition": "node scripts/generate-audio.js audition",
+    "audio:generate": "node scripts/generate-audio.js generate"
   },
   "dependencies": {
     "@fontsource/baloo-2": "^5.3.1",

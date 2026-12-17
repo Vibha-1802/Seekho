@@ -67,14 +67,6 @@ const HEADS = {
       <path d="M19 40h62q10 1 12 7H19z" fill="#2B55AA" />
     </>
   ),
-  cat: (
-    <>
-      <path d="M18 46L20 10l26 16zM82 46L80 10 54 26z" fill="#F4F1F8" stroke={INK} strokeWidth="2.5" strokeLinejoin="round" />
-      <circle cx="50" cy="56" r="34" fill="#F4F1F8" stroke={INK} strokeWidth="2.5" />
-      <path d="M46 60h8l-4 4z" fill="#F0708A" />
-      <path d="M6 58l18 3M7 70l18-4M94 58l-18 3M93 70l-18-4" {...line} strokeWidth="2" />
-    </>
-  ),
   dog: (
     <>
       <circle cx="50" cy="54" r="33" fill="#E7B678" />

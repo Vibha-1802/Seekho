@@ -1,33 +1,51 @@
-// Browser voices do not report gender, so match on common voice names.
-const VOICE_NAMES = {
-  female: /heera|neerja|swara|veena|female|zira|samantha/i,
-  male: /ravi|prabhat|madhur|rishi|\bmale\b|david|daniel/i,
+// Plays the pre-generated Sarvam clips. There is no browser-voice fallback:
+// a line without an up-to-date clip has no audio.
+import manifest from '../data/audioManifest.json';
+
+const clipFor = (key, text) => {
+  const entry = manifest[key];
+  return entry && entry.displayText === text ? entry : null;
 };
 
-export const canSpeak = () =>
-  typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window;
+export const canPlay = (key, text) => Boolean(clipFor(key, text));
 
-const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+// What is playing now: { key, progress } or null. Components subscribe to it.
+let current = null;
+let audio = null;
+const listeners = new Set();
+const publish = (next) => {
+  current = next;
+  listeners.forEach((notify) => notify());
+};
 
-function pickVoice(voices, gender) {
-  const english = voices.filter((v) => v.lang.toLowerCase().startsWith('en'));
-  const indian = english.filter((v) => /en[-_]in/i.test(v.lang));
-  const named = VOICE_NAMES[gender];
-  return (named && (indian.find((v) => named.test(v.name)) || english.find((v) => named.test(v.name))))
-    || indian[0] || english[0] || null;
+export const subscribe = (notify) => {
+  listeners.add(notify);
+  return () => listeners.delete(notify);
+};
+export const getPlayback = () => current;
+
+export function stopSpeaking() {
+  if (audio) {
+    audio.pause();
+    audio = null;
+  }
+  if (current) publish(null);
 }
 
-export function speak(text, character, tone) {
-  if (!canSpeak()) return;
-  const synth = window.speechSynthesis;
-  synth.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  const voice = pickVoice(synth.getVoices(), character.voice.gender);
-  if (voice) utterance.voice = voice;
-  utterance.lang = voice?.lang ?? 'en-IN';
-  utterance.pitch = clamp(character.voice.pitch * tone.pitch, 0, 2);
-  utterance.rate = clamp(character.voice.rate * tone.rate, 0.5, 2);
-  synth.speak(utterance);
-}
+export function speak({ key, text }) {
+  stopSpeaking();
+  const clip = clipFor(key, text);
+  if (!clip) return;
 
-export const stopSpeaking = () => canSpeak() && window.speechSynthesis.cancel();
+  const player = new Audio(`${import.meta.env.BASE_URL}${clip.file}`);
+  audio = player;
+  // Events from a line that has since been stopped or replaced are ignored.
+  const end = () => audio === player && stopSpeaking();
+  player.onerror = end;
+  player.onended = end;
+  player.ontimeupdate = () => {
+    if (audio === player && player.duration) publish({ key, progress: player.currentTime / player.duration });
+  };
+  publish({ key, progress: 0 });
+  player.play()?.catch(end);
+}

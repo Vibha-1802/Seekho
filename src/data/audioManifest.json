@@ -1,0 +1,82 @@
+{
+  "didi/gentle/introduction": {
+    "file": "audio/didi/gentle/introduction.mp3",
+    "displayText": "Namaste! Aaj thoda English bolein? Take your time.",
+    "speechText": "नमस्ते! आज थोड़ा English बोलें? Take your time.",
+    "speaker": "ishita",
+    "model": "bulbul:v3",
+    "hash": "e53ab6b05e75669c"
+  },
+  "didi/gentle/feedback": {
+    "file": "audio/didi/gentle/feedback.mp3",
+    "displayText": "Bahut accha. You said the idea clearly. Whenever you are ready, try 'I live in' instead of 'I am live in'. Aaram se. Main hoon na.",
+    "speechText": "बहुत अच्छा। You said the idea clearly. Whenever you are ready, try 'I live in' instead of 'I am live in'. आराम से। मैं हूँ ना।",
+    "speaker": "ishita",
+    "model": "bulbul:v3",
+    "hash": "dc3df4f923c28ef4"
+  },
+  "bhaiya/gentle/introduction": {
+    "file": "audio/bhaiya/gentle/introduction.mp3",
+    "displayText": "Hello! Chalo, we will practise for a few minutes.",
+    "speechText": "Hello! चलो, we will practise for a few minutes.",
+    "speaker": "ratan",
+    "model": "bulbul:v3",
+    "hash": "e2ff014cce7ace71"
+  },
+  "bhaiya/gentle/feedback": {
+    "file": "audio/bhaiya/gentle/feedback.mp3",
+    "displayText": "Good, take a breath. You said the idea clearly. When you like, try 'I live in' instead of 'I am live in'. Ek step at a time.",
+    "speechText": "Good, take a breath. You said the idea clearly. When you like, try 'I live in' instead of 'I am live in'. एक step at a time.",
+    "speaker": "ratan",
+    "model": "bulbul:v3",
+    "hash": "07163df2a8474b74"
+  },
+  "pari/gentle/introduction": {
+    "file": "audio/pari/gentle/introduction.mp3",
+    "displayText": "Heyy! Batao, what's up today?",
+    "speechText": "Heyy! बताओ, what's up today?",
+    "speaker": "simran",
+    "model": "bulbul:v3",
+    "hash": "6476d65ca46befd0"
+  },
+  "pari/gentle/feedback": {
+    "file": "audio/pari/gentle/feedback.mp3",
+    "displayText": "Hey, that was nice. You said the idea clearly. If you feel like it, try 'I live in' instead of 'I am live in'. No stress, yaar.",
+    "speechText": "Hey, that was nice. You said the idea clearly. If you feel like it, try 'I live in' instead of 'I am live in'. No stress, यार।",
+    "speaker": "simran",
+    "model": "bulbul:v3",
+    "hash": "cee27f30c220cb23"
+  },
+  "buddy/gentle/introduction": {
+    "file": "audio/student-buddy/gentle/introduction.mp3",
+    "displayText": "Hi! I am learning too. Let's try together!",
+    "speechText": "Hi! I am learning too. Let's try together!",
+    "speaker": "aditya",
+    "model": "bulbul:v3",
+    "hash": "4df4fc68f59a23da"
+  },
+  "buddy/gentle/feedback": {
+    "file": "audio/student-buddy/gentle/feedback.mp3",
+    "displayText": "I liked how you said that. You said the idea clearly. Shall we slowly try 'I live in' instead of 'I am live in'? Let's try together!",
+    "speechText": "I liked how you said that. You said the idea clearly. Shall we slowly try 'I live in' instead of 'I am live in'? Let's try together!",
+    "speaker": "aditya",
+    "model": "bulbul:v3",
+    "hash": "55cb6e9943616354"
+  },
+  "bruno/gentle/introduction": {
+    "file": "audio/bruno/gentle/introduction.mp3",
+    "displayText": "Woof woof! You came! Let's talk!",
+    "speechText": "वूफ़ वूफ़! You came! Let's talk!",
+    "speaker": "shubh",
+    "model": "bulbul:v3",
+    "hash": "e4ec01a6a5ee3f57"
+  },
+  "bruno/gentle/feedback": {
+    "file": "audio/bruno/gentle/feedback.mp3",
+    "displayText": "Soft woof. Good going. You said the idea clearly. I will sit with you. Try 'I live in' instead of 'I am live in'. I am staying right here.",
+    "speechText": "Soft वूफ़। Good going. You said the idea clearly. I will sit with you. Try 'I live in' instead of 'I am live in'. I am staying right here.",
+    "speaker": "shubh",
+    "model": "bulbul:v3",
+    "hash": "1bd73731fdcd158a"
+  }
+}
