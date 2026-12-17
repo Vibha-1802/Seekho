@@ -1,0 +1,322 @@
+{
+  "tones": [
+    {
+      "id": "gentle",
+      "label": "Gentle",
+      "rate": 0.9,
+      "pitch": 0.97
+    },
+    {
+      "id": "playful",
+      "label": "Playful",
+      "rate": 1.0,
+      "pitch": 1.06
+    },
+    {
+      "id": "energetic",
+      "label": "Energetic",
+      "rate": 1.1,
+      "pitch": 1.03
+    }
+  ],
+  "expressions": [
+    {
+      "id": "happy",
+      "label": "Happy",
+      "sample": "greeting"
+    },
+    {
+      "id": "thinking",
+      "label": "Thinking",
+      "sample": "thinking"
+    },
+    {
+      "id": "cheering",
+      "label": "Cheering",
+      "sample": "cheering"
+    },
+    {
+      "id": "encouraging",
+      "label": "Encouraging",
+      "sample": "encouraging"
+    }
+  ],
+  "demo": {
+    "learner": "I am live in a small town near Jaipur.",
+    "baseMessage": "You said the idea clearly. Try 'I live in' instead of 'I am live in'."
+  },
+  "blockedWords": [
+    "wrong",
+    "mistake",
+    "mistakes",
+    "bad",
+    "fail",
+    "failed",
+    "failure",
+    "incorrect",
+    "error",
+    "score",
+    "marks",
+    "galat"
+  ],
+  "characters": [
+    {
+      "id": "didi",
+      "name": "Didi",
+      "role": "Older sister",
+      "oneLine": "Warm and patient, like a big sister.",
+      "personality": "Didi listens all the way through, never rushes you, and mixes in a little Hindi so you feel at home.",
+      "catchphrase": "Aaram se, main hoon na.",
+      "color": "#F6B8CE",
+      "art": "bun",
+      "voice": {
+        "pitch": 1.1,
+        "rate": 0.92,
+        "gender": "female"
+      },
+      "samples": {
+        "greeting": "Namaste! Aaj thoda English bolein? Take your time.",
+        "thinking": "Hmm, ek minute. I am thinking about what you said.",
+        "cheering": "Arre wah! You spoke a full sentence.",
+        "encouraging": "Koi baat nahi. We can say it once more, together."
+      },
+      "defaultStrength": "You spoke up, and that is a lovely start.",
+      "tones": {
+        "gentle": {
+          "opener": "Bahut accha.",
+          "try": "Whenever you are ready, try '{better}' instead of '{yours}'.",
+          "closer": "Aaram se. Main hoon na."
+        },
+        "playful": {
+          "opener": "Arre wah, meri superstar!",
+          "try": "Ek chhota sa twist: try '{better}' instead of '{yours}'.",
+          "closer": "Chalo, one more round?"
+        },
+        "energetic": {
+          "opener": "Shabash!",
+          "try": "Ab next level: try '{better}' instead of '{yours}'.",
+          "closer": "You can do it, bilkul!"
+        }
+      },
+      "avatar": {
+        "type": "component",
+        "component": "PlaceholderAvatar"
+      }
+    },
+    {
+      "id": "bhaiya",
+      "name": "Bhaiya",
+      "role": "Older brother",
+      "oneLine": "Calm, steady and keeps you going.",
+      "personality": "Bhaiya stays relaxed, gives one clear next step, and reminds you how far you have come.",
+      "catchphrase": "Ek step at a time.",
+      "color": "#A9CBF5",
+      "art": "short",
+      "voice": {
+        "pitch": 0.8,
+        "rate": 0.95,
+        "gender": "male"
+      },
+      "samples": {
+        "greeting": "Hello! Chalo, we will practise for a few minutes.",
+        "thinking": "Let me think. I want to give you one useful step.",
+        "cheering": "Solid! That came out clearly.",
+        "encouraging": "No hurry. Ek baar aur, slowly."
+      },
+      "defaultStrength": "You kept going, and that counts.",
+      "tones": {
+        "gentle": {
+          "opener": "Good, take a breath.",
+          "try": "When you like, try '{better}' instead of '{yours}'.",
+          "closer": "Ek step at a time."
+        },
+        "playful": {
+          "opener": "Nice one, champion!",
+          "try": "Small upgrade time: try '{better}' instead of '{yours}'.",
+          "closer": "Dekha? Easy hai."
+        },
+        "energetic": {
+          "opener": "Strong start!",
+          "try": "Now push one step more: try '{better}' instead of '{yours}'.",
+          "closer": "Keep going, you are on your way!"
+        }
+      },
+      "avatar": {
+        "type": "component",
+        "component": "PlaceholderAvatar"
+      }
+    },
+    {
+      "id": "pari",
+      "name": "Pari",
+      "role": "Friend your age",
+      "oneLine": "Playful friend who chats like you do.",
+      "personality": "Pari is your age, talks casually and makes practice feel like gossip with a friend.",
+      "catchphrase": "Chill yaar, we got this!",
+      "color": "#D9BDF7",
+      "art": "pigtails",
+      "voice": {
+        "pitch": 1.4,
+        "rate": 1.05,
+        "gender": "female"
+      },
+      "samples": {
+        "greeting": "Heyy! Batao, what's up today?",
+        "thinking": "Ooh, wait wait, let me think.",
+        "cheering": "Yesss! That was so cool.",
+        "encouraging": "Arre, it's okay yaar. Say it again with me."
+      },
+      "defaultStrength": "You just went for it, love that.",
+      "tones": {
+        "gentle": {
+          "opener": "Hey, that was nice.",
+          "try": "If you feel like it, try '{better}' instead of '{yours}'.",
+          "closer": "No stress, yaar."
+        },
+        "playful": {
+          "opener": "Ooh, look at you!",
+          "try": "Fun tip: try '{better}' instead of '{yours}'.",
+          "closer": "Chill yaar, we got this!"
+        },
+        "energetic": {
+          "opener": "OMG yesss!",
+          "try": "Quick glow-up: try '{better}' instead of '{yours}'.",
+          "closer": "Full on, let's gooo!"
+        }
+      },
+      "avatar": {
+        "type": "component",
+        "component": "PlaceholderAvatar"
+      }
+    },
+    {
+      "id": "buddy",
+      "name": "Student Buddy",
+      "role": "Learns with you",
+      "oneLine": "A classmate who is learning too.",
+      "personality": "Buddy is also learning English, so you practise side by side and nobody has to be perfect.",
+      "catchphrase": "Let's try together!",
+      "color": "#FFD98A",
+      "art": "cap",
+      "voice": {
+        "pitch": 1.2,
+        "rate": 0.98,
+        "gender": "any"
+      },
+      "samples": {
+        "greeting": "Hi! I am learning too. Let's try together!",
+        "thinking": "Hmm, I am also figuring this out.",
+        "cheering": "We did it! High five!",
+        "encouraging": "I find this tricky also. Let's try together!"
+      },
+      "defaultStrength": "You tried it, and now I feel brave too.",
+      "tones": {
+        "gentle": {
+          "opener": "I liked how you said that.",
+          "try": "Shall we slowly try '{better}' instead of '{yours}'?",
+          "closer": "Let's try together!"
+        },
+        "playful": {
+          "opener": "Hey, teach me that!",
+          "try": "Game time: we both try '{better}' instead of '{yours}'.",
+          "closer": "Let's try together, ready, steady, go!"
+        },
+        "energetic": {
+          "opener": "Team, that was great!",
+          "try": "Our next mission: try '{better}' instead of '{yours}'.",
+          "closer": "Let's try together, right now!"
+        }
+      },
+      "avatar": {
+        "type": "component",
+        "component": "PlaceholderAvatar"
+      }
+    },
+    {
+      "id": "billi",
+      "name": "Billi",
+      "role": "Curious cat",
+      "oneLine": "Soft-spoken, curious and never pushy.",
+      "personality": "Billi speaks quietly, asks gentle questions and waits as long as you like.",
+      "catchphrase": "Purr... tell me more?",
+      "color": "#BFE3D0",
+      "art": "cat",
+      "voice": {
+        "pitch": 1.6,
+        "rate": 0.85,
+        "gender": "female"
+      },
+      "samples": {
+        "greeting": "Meow. I am curious, what did you do today?",
+        "thinking": "Purr... I am wondering about that.",
+        "cheering": "Ooh, purr. I liked hearing that.",
+        "encouraging": "We can sit quietly first. Try when you like."
+      },
+      "defaultStrength": "I liked hearing your voice.",
+      "tones": {
+        "gentle": {
+          "opener": "Purr... that was lovely.",
+          "try": "Maybe, if you like, try '{better}' instead of '{yours}'.",
+          "closer": "No rush. I will wait."
+        },
+        "playful": {
+          "opener": "Meow, my ears perked up!",
+          "try": "Here is a little yarn ball: try '{better}' instead of '{yours}'.",
+          "closer": "Purr... tell me more?"
+        },
+        "energetic": {
+          "opener": "Purrfect, my whiskers are dancing!",
+          "try": "Let's pounce on one thing: try '{better}' instead of '{yours}'.",
+          "closer": "Meow, I am so curious to hear it!"
+        }
+      },
+      "avatar": {
+        "type": "component",
+        "component": "PlaceholderAvatar"
+      }
+    },
+    {
+      "id": "bruno",
+      "name": "Bruno",
+      "role": "Cheerleader dog",
+      "oneLine": "Loyal, loud and always on your side.",
+      "personality": "Bruno is your biggest fan. He celebrates every attempt and stays by your side.",
+      "catchphrase": "Woof! You're my hero!",
+      "color": "#FFBE98",
+      "art": "dog",
+      "voice": {
+        "pitch": 0.7,
+        "rate": 1.12,
+        "gender": "male"
+      },
+      "samples": {
+        "greeting": "Woof woof! You came! Let's talk!",
+        "thinking": "Sniff sniff... I am thinking!",
+        "cheering": "WOOF! You did it! Amazing!",
+        "encouraging": "I am right here. One more go, buddy!"
+      },
+      "defaultStrength": "You showed up, and that is huge.",
+      "tones": {
+        "gentle": {
+          "opener": "Soft woof. Good going.",
+          "try": "I will sit with you. Try '{better}' instead of '{yours}'.",
+          "closer": "I am staying right here."
+        },
+        "playful": {
+          "opener": "Woof! My tail is wagging!",
+          "try": "Fetch this one: try '{better}' instead of '{yours}'.",
+          "closer": "Throw me another sentence!"
+        },
+        "energetic": {
+          "opener": "WOOF WOOF! What a try!",
+          "try": "Jump with me: try '{better}' instead of '{yours}'!",
+          "closer": "You're my hero!"
+        }
+      },
+      "avatar": {
+        "type": "component",
+        "component": "PlaceholderAvatar"
+      }
+    }
+  ]
+}
