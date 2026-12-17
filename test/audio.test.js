@@ -15,9 +15,9 @@ const ok = () => Promise.resolve(Response.json({ audios: [Buffer.from('mp3').toS
 const run = (root, items, extra) =>
   generate(items, { apiKey: 'test', root, manifest: true, fetchImpl: ok, wait: async () => {}, log: () => {}, ...extra });
 
-test('10 library clips and 5 auditions, each with a unique file', () => {
-  assert.equal(plan.length, 10);
-  assert.equal(new Set(plan.map((i) => i.path)).size, 10);
+test('15 library clips and 5 auditions, each with a unique file', () => {
+  assert.equal(plan.length, 15);
+  assert.equal(new Set(plan.map((i) => i.path)).size, 15);
   assert.equal(auditionPlan().length, 5);
   assert.deepEqual(auditionPlan().map((i) => i.body.speaker), ['ishita', 'ratan', 'simran', 'aditya', 'shubh']);
 });
@@ -35,6 +35,7 @@ test('Hindi words reach the voice in Devanagari', () => {
   const romanHindi = /\b(accha|wah|nahi|aaram|hoon|chalo|yaar|arre|shabash|namaste|batao|bahut|koi|baat|ek|aur)\b/i;
   const onScreen = data.characters.flatMap((c) => [
     ...Object.values(c.samples),
+    c.promptIntro,
     ...data.tones.map((t) => getFeedback(c.id, t.id, data.demo.baseMessage).text),
   ]);
   for (const text of onScreen) assert.doesNotMatch(toSpeechText(text), romanHindi, text);

@@ -22,8 +22,8 @@ test('strength comes first and the fix is kept', () => {
 
 test('no character text uses blocked words or scores', () => {
   for (const c of data.characters) {
-    const { tones, samples, oneLine, personality, catchphrase, defaultStrength } = c;
-    const strings = [oneLine, personality, catchphrase, defaultStrength,
+    const { tones, samples, oneLine, personality, catchphrase, defaultStrength, promptIntro } = c;
+    const strings = [oneLine, personality, catchphrase, defaultStrength, promptIntro,
       ...Object.values(samples), ...Object.values(tones).flatMap(Object.values)];
     for (const s of strings) assert.ok(isSafe(s), `${c.id}: ${s}`);
   }

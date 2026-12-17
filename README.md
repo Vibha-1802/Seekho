@@ -2,7 +2,10 @@
 
 The character system for Seekho's speaking coach: five coaches, three tones,
 four avatar expressions, read-aloud preview and a chat preview. Sample lines are mock
-data. There is no voice recording, speech analysis, backend or login.
+data.
+
+Phase 2, step 1 adds recording a 30-second answer to "Tell me about yourself"
+with a live transcript. There is no feedback, analysis or login yet.
 
 ## Setup
 
@@ -64,6 +67,82 @@ Sources: [models](https://docs.sarvam.ai/api/getting-started/models/bulbul),
 [pricing](https://docs.sarvam.ai/api/getting-started/pricing)
 (checked 17 December 2026).
 
+## Recording and live transcription (Phase 2, step 1)
+
+Flow: pick a coach, "Meet your coach", prompt, record, review.
+
+### Keys
+
+In `.env` (never in `.env.example`, which is committed):
+
+| Variable | Needed for |
+| --- | --- |
+| `SARVAM_API_KEY` | Live transcription (primary), and voice generation |
+| `OPENAI_API_KEY` | Optional. Whisper and "Compare both". OpenAI charges for it |
+
+Optional: `PORT` (8787), `SARVAM_STT_LANGUAGE` (`hi-IN`), `WHISPER_MODEL`
+(`whisper-1`), `WHISPER_LANGUAGE` (`hi`), `VITE_TRANSCRIPTION_PROVIDER`
+(`sarvam`, `whisper` or `compare`).
+
+### Run
+
+Two terminals:
+
+    npm run server    # holds the keys, port 8787
+    npm run dev       # the app; passes /health, /transcribe, /stream to the server
+
+Or `npm start` to build and serve everything from port 8787.
+
+Add the new coach question clips (5 files, uses a little Sarvam credit):
+
+    npm run audio:generate -- --approved
+
+### Test on an Android phone
+
+Browsers only allow the microphone on https or localhost, so a Wi-Fi address
+will not work. Connect the phone by USB with USB debugging on, open
+`chrome://inspect` in Chrome on the computer, add port forwarding
+`5173 -> localhost:5173`, then open `http://localhost:5173` on the phone.
+
+### Developer panel
+
+Add `?debug=1` to the address: provider choice (Sarvam, Whisper, Compare both),
+timings, errors and the structured transcript. `?provider=compare` also works.
+
+### How transcription works
+
+- **Sarvam (primary):** `saaras:v4`, `codemix`, over the realtime WebSocket.
+  Partial words show lighter and darken when confirmed.
+- **Whisper (secondary):** 4s steps with 1s overlap, joined by word time.
+- **Fallback:** if the live provider fails, the other one (if it has a key) is
+  given all the audio so far. If there is still no text, the full recording is
+  sent to `POST /transcribe`. The review screen also offers a retry.
+- **Privacy:** audio is held in memory and never written to disk or logged. It
+  goes to Sarvam, and to OpenAI only if Whisper is used; their retention rules
+  apply. Leaving the screen or "Delete my recording" discards the app's copy.
+
+### Latency
+
+Not yet measured against the real services. `?debug=1` shows session open,
+first words, per-chunk and finalising times; record them here.
+
+| Provider | Expected from the design |
+| --- | --- |
+| Sarvam stream | Partial words while speaking. After Done, waits up to 4s for the last sentence |
+| Whisper | First words after at least 4s, then about every 4s, plus request time |
+
+### Assumptions and limits
+
+- Sarvam's stream gives times per sentence, not per word, so `words` is empty
+  for live transcripts. Pause analysis later needs word times from
+  `POST /transcribe`.
+- Codemix applies to confirmed text; lighter partial words may look different.
+- The coach's question is the same in every tone.
+- OpenAI has deprecated `whisper-1` (removal announced for 26 February 2027).
+  Replacement models return no timestamps.
+- The server is meant for local demos. It has no login or rate limiting, so do
+  not put it on the public internet with your keys.
+
 ## How it fits together
 
 | Path | What it holds |
@@ -73,6 +152,9 @@ Sources: [models](https://docs.sarvam.ai/api/getting-started/models/bulbul),
 | `src/utils/speak.js` | Plays the local clips |
 | `src/data/voices.json`, `scripts/` | Voice settings and audio generation |
 | `src/context/CoachContext.jsx` | Selected character and tone |
+| `server/` | Express and WebSocket proxy |
+| `src/services/` | Recorder and transcription providers |
+| `src/metrics/index.js` | Empty metric registry for later |
 | `src/components/` | Screens and controls |
 
 Interface labels (headings, button names) are in the components.
@@ -131,6 +213,10 @@ In headless Chromium at 320, 375, 700, 768 and 1280px: no sideways page scroll
 and no button smaller than 48px. Playback, stop and switching were
 tested with the generated Sarvam clips. It has not been tried on a real phone.
 
+Phase 2 was checked at 375, 768 and 1280px with a simulated microphone and
+stand-in Sarvam and OpenAI servers. It has not been run against the real
+speech-to-text services, with real speech, or on a phone.
+
 ## Asset licenses
 
 | Asset | Use | License |
@@ -138,6 +224,7 @@ tested with the generated Sarvam clips. It has not been tried on a real phone.
 | Placeholder avatars (`PlaceholderAvatar.jsx`) and navigation icons | Drawn for this project | Project's own; no third-party art |
 | [Baloo 2](https://fontsource.org/fonts/baloo-2) via `@fontsource/baloo-2` | Headings | SIL Open Font License 1.1 |
 | React, React DOM | App | MIT |
+| Express, ws | Server | MIT |
 | Vite, @vitejs/plugin-react | Build tools | MIT |
 
 No DiceBear, Open Peeps, LottieFiles or AI-generated art is included yet. Check

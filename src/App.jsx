@@ -5,6 +5,8 @@ import BottomNav from './components/BottomNav.jsx';
 import CharacterDetail from './components/CharacterDetail.jsx';
 import CharacterPicker from './components/CharacterPicker.jsx';
 import ChatPreview from './components/ChatPreview.jsx';
+import MeetCoach from './components/MeetCoach.jsx';
+import SpeakFlow from './components/SpeakFlow.jsx';
 
 const WIDE = '(min-width: 48rem)';
 const subscribe = (notify) => {
@@ -16,12 +18,30 @@ const subscribe = (notify) => {
 export default function App() {
   const wide = useSyncExternalStore(subscribe, () => window.matchMedia(WIDE).matches);
   const [view, setView] = useState('pick');
+  const [busy, setBusy] = useState(false); // recording: hide the navigation
   const { selectedCharacter, selectedTone, character } = useCoach();
 
   useEffect(() => stopSpeaking, [view, selectedCharacter, selectedTone]);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view]);
+
+  // Phase 2: picking a coach leads to "Meet your coach", then the speaking flow.
+  if (view === 'meet' || view === 'speak') {
+    return (
+      <>
+        <main className="focus">
+          {view === 'meet'
+            ? <MeetCoach onStart={() => setView('speak')} onBack={() => setView('pick')} />
+            : <SpeakFlow key={selectedCharacter} onBack={() => setView('meet')} onBusy={setBusy} />}
+        </main>
+        {!wide && !busy && <BottomNav view={view === 'meet' ? 'pick' : view} onChange={setView} />}
+        {wide && !busy && view === 'speak' && (
+          <button type="button" className="secondary home" onClick={() => setView('pick')}>All coaches</button>
+        )}
+      </>
+    );
+  }
 
   // On wide screens the picker is always visible, so the panel shows detail or chat.
   const panel = view === 'chat' ? 'chat' : 'detail';
@@ -30,7 +50,7 @@ export default function App() {
   if (wide) {
     return (
       <div className="layout">
-        <main><CharacterPicker onChoose={() => {}} /></main>
+        <main><CharacterPicker onChoose={() => setView('meet')} /></main>
         <aside className="panel">
           <div className="segmented" role="group" aria-label="Panel">
             <button type="button" aria-pressed={panel === 'detail'} onClick={() => setView('detail')}>About {character.name}</button>
@@ -45,7 +65,7 @@ export default function App() {
   return (
     <>
       <main className="single">
-        {view === 'pick' ? <CharacterPicker onChoose={() => setView('detail')} /> : content}
+        {view === 'pick' ? <CharacterPicker onChoose={() => setView('meet')} /> : content}
       </main>
       <BottomNav view={view} onChange={setView} />
     </>

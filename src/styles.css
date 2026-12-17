@@ -164,3 +164,41 @@ button:disabled { opacity: 0.55; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .pop { animation: none; }
 }
+
+/* Phase 2: meet, prompt, recording and review */
+.focus { max-width: 30rem; margin: 0 auto; padding: 1rem 1rem calc(6rem + env(safe-area-inset-bottom)); }
+.speak { display: flex; flex-direction: column; gap: 0.875rem; }
+.speak h1 { font-size: 1.5rem; }
+.speak .question { font-size: 1.75rem; text-align: center; }
+.speak audio { width: 100%; }
+.centred { align-self: center; }
+button.big { min-height: 3.5rem; font-size: 1.25rem; border-radius: 2rem; }
+.kind { padding: 0.75rem 1rem; border-radius: 1rem; background: var(--primary-soft); }
+.recording, .recorder { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+.recorder { align-items: center; text-align: center; }
+.recorder button { align-self: stretch; }
+.ring { position: relative; width: 11rem; height: 11rem; }
+.ring .dial { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring .dial circle { fill: none; stroke-width: 7; stroke-linecap: round; }
+.ring-track { stroke: var(--primary-soft); }
+.ring-fill { stroke: var(--primary); transition: stroke-dashoffset 0.1s linear; }
+.ring .avatar { position: absolute; inset: 0; margin: auto; width: 8rem; height: 8rem; }
+.waveform { width: 100%; max-width: 20rem; height: 4rem; }
+.transcripts { display: grid; gap: 0.5rem; min-width: 0; }
+.transcripts .words { min-height: 8rem; max-height: 14rem; overflow-y: auto; }
+.firm { color: var(--ink); }
+.soft { color: #7a739c; }
+.debug { margin-top: 1.5rem; padding: 0.75rem; border: 0.125rem dashed var(--primary); border-radius: 1rem; font-size: 0.875rem; }
+.debug pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.debug select { font: inherit; min-height: 3rem; }
+.home { position: fixed; top: 1rem; left: 1rem; }
+
+@media (min-width: 40rem) { .focus { max-width: 38rem; } }
+@media (min-width: 48rem) {
+  .focus { padding-block: 2rem; }
+  /* Character in the centre, live transcript in a panel beside it */
+  .focus:has(.recording) { max-width: 70rem; }
+  .recording { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; align-items: center; min-height: 80vh; }
+  .transcripts .words { min-height: 24rem; max-height: 70vh; }
+  .transcripts.compare { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

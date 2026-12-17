@@ -10,7 +10,8 @@
     ],
     "messages": [
       "introduction",
-      "feedback"
+      "feedback",
+      "prompt"
     ]
   },
   "tones": {
@@ -104,6 +105,11 @@
     "Woof woof!": "वूफ़ वूफ़!",
     "Woof!": "वूफ़!",
     "WOOF!": "वूफ़!",
-    "Soft woof.": "Soft वूफ़।"
+    "Soft woof.": "Soft वूफ़।",
+    "Chalo, apne baare mein batao.": "चलो, अपने बारे में बताओ।",
+    "Hindi ya English, dono chalega.": "Hindi या English, दोनों चलेगा।",
+    "Okay yaar,": "Okay यार,",
+    "sab chalega!": "सब चलेगा!",
+    "Aaram se.": "आराम से।"
   }
 }

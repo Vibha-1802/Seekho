@@ -101,7 +101,8 @@
       "avatar": {
         "type": "component",
         "component": "PlaceholderAvatar"
-      }
+      },
+      "promptIntro": "Chalo, apne baare mein batao. Tell me about yourself. Hindi or English, both are fine."
     },
     {
       "id": "bhaiya",
@@ -144,7 +145,8 @@
       "avatar": {
         "type": "component",
         "component": "PlaceholderAvatar"
-      }
+      },
+      "promptIntro": "Aaram se. Tell me about yourself. Hindi ya English, dono chalega."
     },
     {
       "id": "pari",
@@ -187,7 +189,8 @@
       "avatar": {
         "type": "component",
         "component": "PlaceholderAvatar"
-      }
+      },
+      "promptIntro": "Okay yaar, your turn! Tell me about yourself. Hindi, English, mix, sab chalega!"
     },
     {
       "id": "buddy",
@@ -230,7 +233,8 @@
       "avatar": {
         "type": "component",
         "component": "PlaceholderAvatar"
-      }
+      },
+      "promptIntro": "Let's try together! Tell me about yourself. Hindi or English, both are fine."
     },
     {
       "id": "bruno",
@@ -273,7 +277,8 @@
       "avatar": {
         "type": "component",
         "component": "PlaceholderAvatar"
-      }
+      },
+      "promptIntro": "Woof woof! Tell me about yourself! Hindi or English, both are great!"
     }
   ]
 }

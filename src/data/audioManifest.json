@@ -78,5 +78,45 @@
     "speaker": "shubh",
     "model": "bulbul:v3",
     "hash": "1bd73731fdcd158a"
+  },
+  "didi/gentle/prompt": {
+    "file": "audio/didi/gentle/prompt.mp3",
+    "displayText": "Chalo, apne baare mein batao. Tell me about yourself. Hindi or English, both are fine.",
+    "speechText": "चलो, अपने बारे में बताओ। Tell me about yourself. Hindi or English, both are fine.",
+    "speaker": "ishita",
+    "model": "bulbul:v3",
+    "hash": "a967621fd8efefe7"
+  },
+  "bhaiya/gentle/prompt": {
+    "file": "audio/bhaiya/gentle/prompt.mp3",
+    "displayText": "Aaram se. Tell me about yourself. Hindi ya English, dono chalega.",
+    "speechText": "आराम से। Tell me about yourself. Hindi या English, दोनों चलेगा।",
+    "speaker": "ratan",
+    "model": "bulbul:v3",
+    "hash": "63ab13ab5eeca607"
+  },
+  "pari/gentle/prompt": {
+    "file": "audio/pari/gentle/prompt.mp3",
+    "displayText": "Okay yaar, your turn! Tell me about yourself. Hindi, English, mix, sab chalega!",
+    "speechText": "Okay यार, your turn! Tell me about yourself. Hindi, English, mix, सब चलेगा!",
+    "speaker": "simran",
+    "model": "bulbul:v3",
+    "hash": "1c730fd08b650056"
+  },
+  "buddy/gentle/prompt": {
+    "file": "audio/student-buddy/gentle/prompt.mp3",
+    "displayText": "Let's try together! Tell me about yourself. Hindi or English, both are fine.",
+    "speechText": "Let's try together! Tell me about yourself. Hindi or English, both are fine.",
+    "speaker": "aditya",
+    "model": "bulbul:v3",
+    "hash": "7ecd4e2ef237197a"
+  },
+  "bruno/gentle/prompt": {
+    "file": "audio/bruno/gentle/prompt.mp3",
+    "displayText": "Woof woof! Tell me about yourself! Hindi or English, both are great!",
+    "speechText": "वूफ़ वूफ़! Tell me about yourself! Hindi or English, both are great!",
+    "speaker": "shubh",
+    "model": "bulbul:v3",
+    "hash": "1e921a662230ed42"
   }
 }

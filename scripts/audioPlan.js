@@ -32,6 +32,7 @@ export function libraryPlan() {
           character.samples[e.sample],
         ]),
         ['feedback', getFeedback(character.id, tone, data.demo.baseMessage).text],
+        ['prompt', character.promptIntro],
       ];
       return messages.filter(([id]) => voices.library.messages.includes(id)).map(([messageId, displayText]) => {
         const speechText = toSpeechText(displayText);
