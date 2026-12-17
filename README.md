@@ -1,18 +1,19 @@
-# Didi: a judgment-free English speaking coach (Phase 1)
+# Didi: a judgment-free English speaking coach
 
 The character system for Seekho's speaking coach: five coaches, three tones,
 four avatar expressions, read-aloud preview and a chat preview. Sample lines are mock
 data.
 
-Phase 2, step 1 adds recording a 30-second answer to "Tell me about yourself"
-with a live transcript. There is no feedback, analysis or login yet.
+Phase 2 adds a 30-second answer to "Tell me about yourself", two-engine
+transcription, feedback cards and an internal learner support profile. There is
+no login and no teaching engine.
 
 ## Setup
 
 You need Node.js 20.19 or newer (22.12 or newer on the 22 line).
 
     npm install
-    npm run dev       # open the address it prints
+    npm run dev       # open the address it prints (recording also needs the backend, below)
     npm test          # checks the feedback and safety rules
     npm run build     # production files in dist/
     npm run preview   # serve the production build
@@ -22,7 +23,8 @@ To try it on a phone on the same Wi-Fi: `npm run dev -- --host`.
 ## Character voices (Sarvam AI)
 
 Voices are generated once with Sarvam's Bulbul model and played from
-`public/audio/`. The app never calls Sarvam, and needs no key to run.
+`public/audio/`. The character clips need no key to play. Recording and feedback use the Python
+backend described below, which calls Sarvam.
 
 1. Create a key in the Sarvam dashboard.
 2. Copy `.env.example` to `.env` (next to `package.json`) and set
@@ -67,99 +69,275 @@ Sources: [models](https://docs.sarvam.ai/api/getting-started/models/bulbul),
 [pricing](https://docs.sarvam.ai/api/getting-started/pricing)
 (checked 17 December 2026).
 
-## Recording and live transcription (Phase 2, step 1)
+## Running the app (Python backend)
 
-Flow: pick a coach, "Meet your coach", prompt, record, review.
+One FastAPI service holds the keys, transcribes, analyses and serves the built app.
 
-### Keys
+### Set up once (Anaconda Prompt, in the project folder)
 
-In `.env` (never in `.env.example`, which is committed):
+    conda create -n didi python=3.11 -y
+    conda activate didi
+    pip install -r backend/requirements.txt
+    pip install -r backend/requirements-optional.txt   # optional: compares meaning across attempts
 
-| Variable | Needed for |
+The first run downloads the Whisper model (about 0.5 GB). FFmpeg is only needed
+for audio that is not the app's own 16 kHz WAV.
+
+### Run (two windows)
+
+    conda activate didi && npm run server     # http://127.0.0.1:8787
+    npm run dev
+
+Add `?debug=1` to the address for the dashboard. On an Android phone, use USB port
+forwarding in `chrome://inspect` (the microphone needs localhost or https).
+
+### Node server (fallback)
+
+`npm run server:node` (plus `npm run whisper`) still does recording and
+transcription, without feedback. Compare the two on a real recording before
+deleting it:
+
+    npm run server:node
+    python -m uvicorn backend.app:app --port 8788
+    python -m backend.parity recording.wav
+
+This comparison has not been run yet.
+
+## Architecture and data flow
+
+    record (browser) -> /stream (live words) 
+                     -> /reconcile: Sarvam REST + faster-whisper -> compare -> one transcript
+    Get my feedback  -> /api/analyse (recording ID, no re-upload)
+        Silero VAD ----\
+        spaCy, n-grams -> one LLM call -> guard -> modules 1-5 -> patterns -> progression
+        -> cards (learner) and support profile (dashboard only); saved to SQLite
+
+| Path | Holds |
 | --- | --- |
-| `SARVAM_API_KEY` | Live transcription (primary), and voice generation |
-| `OPENAI_API_KEY` | Optional. Whisper and "Compare both". OpenAI charges for it |
+| `backend/app.py` | Routes: `/health`, `/transcribe`, `/stream`, `/reconcile`, `/api/analyse`, `/api/attempts/{id}`, `/api/progression/{learner_id}`, `/api/interaction-events`, `/api/tts` |
+| `backend/transcription/` | Both engines and reconciliation |
+| `backend/analysis/` | Modules 1 to 6, guard, pattern recognition, cards |
+| `backend/llm/` | Providers, prompt, response schema |
+| `backend/config/` | All thresholds, bounds and weights |
+| `server/`, `whisper_service/` | Node fallback and its Whisper service (`engine.py` is shared) |
+| `eval/`, `CHECKLIST.md` | Evaluation scripts and coverage |
 
-Optional: `PORT` (8787), `SARVAM_STT_LANGUAGE` (`hi-IN`), `WHISPER_MODEL`
-(`whisper-1`), `WHISPER_LANGUAGE` (`hi`), `VITE_TRANSCRIPTION_PROVIDER`
-(`sarvam`, `whisper` or `compare`).
+Every module is timed and isolated: if one fails, `module_errors` says so and the
+rest still run.
 
-### Run
+## Settings (`.env`)
 
-Two terminals:
+| Variable | Default | Use |
+| --- | --- | --- |
+| `SARVAM_API_KEY` | none | Transcription, feedback model, voices |
+| `GEMINI_API_KEY` | none | Second feedback model |
+| `SARVAM_LLM_MODEL`, `GEMINI_MODEL` | `sarvam-105b`, `gemini-3.8-flash` | |
+| `GPTOSS_URL`, `GPTOSS_API_KEY`, `GPTOSS_MODEL` | none | Optional OpenAI-compatible host |
+| `SARVAM_30B_MODEL` | none | Optional |
+| `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE`, `WHISPER_BEAM`, `WHISPER_LANGUAGE` | `small`, `cpu`, `int8`, 5, detect | Do not force `en` |
+| `WHISPER_BACKEND`, `WHISPER_OFF` | `local` | `openai` is paid |
+| `SARVAM_STT_LANGUAGE`, `SARVAM_FINAL_MODE` | `hi-IN`, `verbatim` | |
+| `CROSS_CHECK` | off | `1` brings back the slow two-engine check (Sarvam verbatim + Whisper, re-checks and "Did you say…?" questions). Off: the live words are shown at once and one quick Sarvam codemix pass supplies word timings in the background |
+| `RECONCILE_MAX_RETRIES` | 3 | Disputed clips re-checked (only with `CROSS_CHECK=1`) |
+| `EMBEDDING_MODEL` | `intfloat/multilingual-e5-base` | |
+| `DIDI_DB`, `PORT`, `HOST` | `data/didi.db`, 8787, 127.0.0.1 | |
 
-    npm run server    # holds the keys, port 8787
-    npm run dev       # the app; passes /health, /transcribe, /stream to the server
+## Formulas
 
-Or `npm start` to build and serve everything from port 8787.
+Speech (T duration, S speech, Q = T - S, N words without fillers, E English,
+H Hindi, U the rest, P internal pauses, F confirmed fillers, C switches):
+speaking rate 60N/T; articulation rate 60N/S; occupancy 100S/T; non-speech
+100Q/T; speech-to-silence S/Q; pause frequency 60P/T; pause mean, max and
+population standard deviation; filler frequency 60F/T; 100E/N, 100H/N, 100U/N;
+switching 60C/T; recording-onset latency = first speech time. A zero denominator
+gives null. A switch is counted only between words labelled English and Hindi;
+proper nouns, shared, ambiguous, unknown and filler words are skipped.
 
-Add the new coach question clips (5 files, uses a little Sarvam credit):
+Agreement = 1 - edit distance / longer transcript length (not accuracy).
 
-    npm run audio:generate -- --approved
+Normalisation: clip((x - lower) / (upper - lower), 0, 1); proportions stay in
+[0, 1]. Hindi percentage is not an input to any index.
 
-### Test on an Android phone
+Observed proportions: A pauses before switch / switches with known timing; B, C
+Hindi nouns or verbs / Hindi words; D self-corrections / (restarts and
+corrections); E completed / attempted English sentences; F sentences with a
+grammar pattern / sentences.
 
-Browsers only allow the microphone on https or localhost, so a Wi-Fi address
-will not work. Connect the phone by USB with USB debugging on, open
-`chrome://inspect` in Chrome on the computer, add port forwarding
-`5173 -> localhost:5173`, then open `http://localhost:5173` on the phone.
+Beta-Binomial: posterior Beta(k + alpha, n - k + beta), mean (k + alpha) /
+(n + alpha + beta), 95% credible interval. Prior Beta(1, 1). 4 of 5 gives 0.7143.
+Speech events are correlated, so intervals are too narrow.
 
-### Developer panel
+Index = sum(w x) / sum(w) over available features; coverage = available weight /
+total weight; needs coverage >= 0.5 and 5 words.
 
-Add `?debug=1` to the address: provider choice (Sarvam, Whisper, Compare both),
-timings, errors and the structured transcript. `?provider=compare` also works.
+Progression (each needs a real earlier attempt and a nonzero denominator):
+grammar improvement = corrected / had a chance; independent correction =
+corrected without hints / chances; hint dependency = exercises needing hints /
+completed; vocabulary retention = reused / had a chance; knowledge transfer =
+successes / new contexts; meaning preservation = retained / attempted again;
+Hindi to English = Hindi thoughts now in English with meaning kept / attempted;
+retry acceptance = accepted / offers with a decision.
 
-### How transcription works
+## Thresholds, weights and priors
 
-- **Sarvam (primary):** `saaras:v4`, `codemix`, over the realtime WebSocket.
-  Partial words show lighter and darken when confirmed.
-- **Whisper (secondary):** 4s steps with 1s overlap, joined by word time.
-- **Fallback:** if the live provider fails, the other one (if it has a key) is
-  given all the audio so far. If there is still no text, the full recording is
-  sent to `POST /transcribe`. The review screen also offers a retry.
-- **Privacy:** audio is held in memory and never written to disk or logged. It
-  goes to Sarvam, and to OpenAI only if Whisper is used; their retention rules
-  apply. Leaving the screen or "Delete my recording" discards the app's copy.
+All are untested assumptions in `backend/config/`.
 
-### Latency
-
-Not yet measured against the real services. `?debug=1` shows session open,
-first words, per-chunk and finalising times; record them here.
-
-| Provider | Expected from the design |
+| File | Contents |
 | --- | --- |
-| Sarvam stream | Partial words while speaking. After Done, waits up to 4s for the last sentence |
-| Whisper | First words after at least 4s, then about every 4s, plus request time |
+| `thresholds.json` | Pause 500 ms, long pause 2 s, long initial silence 4 s, very slow 60 wpm, switch run 3, restarts 3, apologies 2, similarity 0.8, prior Beta(1, 1), coverage 0.5, minimum words 5 |
+| `normalisation.json` | Lower and upper bound per feature |
+| `pattern_weights.json` | The six index weights from the brief |
+| `llm_eval_weights.json` | Boundary 25, grammar 25, translation 20, meaning 15, JSON 10, latency 5 |
+| `indian_english.json` | Phrases that are never "fixed" |
 
-### Assumptions and limits
+Four kinds of number, kept apart:
+- **Measured statistics:** durations, pauses and counts.
+- **Observed event proportions:** A to F.
+- **Heuristic indices:** the six support values. Internal only.
+- **Validated probabilities:** none exist.
 
-- Sarvam's stream gives times per sentence, not per word, so `words` is empty
-  for live transcripts. Pause analysis later needs word times from
-  `POST /transcribe`.
-- Codemix applies to confirmed text; lighter partial words may look different.
-- The coach's question is the same in every tone.
-- OpenAI has deprecated `whisper-1` (removal announced for 26 February 2027).
-  Replacement models return no timestamps.
-- The server is meant for local demos. It has no login or rate limiting, so do
-  not put it on the public internet with your keys.
+## Libraries
 
-## How it fits together
-
-| Path | What it holds |
+| Library | Role |
 | --- | --- |
-| `src/data/characters.json` | All character text, tones, colours, voice settings, avatar setting, demo message, blocked words |
-| `src/utils/getFeedback.js` | `getFeedback(characterId, tone, baseMessage)` |
-| `src/utils/speak.js` | Plays the local clips |
-| `src/data/voices.json`, `scripts/` | Voice settings and audio generation |
-| `src/context/CoachContext.jsx` | Selected character and tone |
-| `server/` | Express and WebSocket proxy |
-| `src/services/` | Recorder and transcription providers |
-| `src/metrics/index.js` | Empty metric registry for later |
-| `src/components/` | Screens and controls |
+| FastAPI, uvicorn, httpx, websockets, pydantic | Service, provider calls, validation |
+| numpy, scipy | Audio samples, Beta intervals |
+| silero-vad (torch) | Speech and pause detection |
+| faster-whisper | Local second transcript |
+| spaCy `en_core_web_sm` | Lemmas, agreement candidates, names check (English spans) |
+| sentence-transformers (optional) | Cosine similarity A.B / (\|A\|\|B\|) |
+| sqlite3 | Attempts and events |
 
-Interface labels (headings, button names) are in the components.
+Language labels come from the LLM in context. There is no dictionary classifier.
 
-### getFeedback
+## Feedback model
+
+`sarvam-105b` is tried first, then Gemini. That order follows the brief; **it is
+not the result of a test.** To compare them, annotate transcripts as in
+`eval/annotations.example.json`, save as `eval/annotations.json` and run
+`python -m eval.llm_eval`. Published general benchmarks are not Hinglish tests.
+
+| Provider | Grammar F1 | Boundary F1 | False corrections | JSON valid | Latency |
+| --- | --- | --- | --- | --- | --- |
+| Sarvam-105B | not run | | | | |
+| Gemini Flash | not run | | | | |
+
+## Privacy and retention
+
+| Service | Receives |
+| --- | --- |
+| Sarvam | Recording and re-check clips; transcript, language evidence and earlier-attempt summaries; the upgraded answer for voice |
+| Gemini (only with a key) | The same text, never audio. Also used when the Sarvam model fails. Check its free-tier data terms |
+| GPT-OSS host (only if set) | The same text |
+| Whisper, VAD, spaCy, embeddings | Run on your laptop |
+
+Audio stays in memory for up to 30 minutes and is never written to disk.
+Transcripts, features and feedback are stored in `data/didi.db` **until deleted**
+("Delete my attempt", or delete the file). Learners are told apart by a random
+browser ID; there is no login, so keep the server on your own machine.
+
+## Cost and speed
+
+Estimates, before GST:
+- Transcription: about Rs 0.50 to 0.60 per 30-second answer (Rs 0.49 a minute, billed for the live stream, final pass and re-checks).
+- Feedback model: about Rs 0.10 per attempt at Rs 10 per million input and Rs 25 per million output tokens; a repair or retry adds a call.
+- "Hear it": one voice request per press.
+
+Measured on a 2-core cloud machine with a stand-in model (so no network or model
+time): voice detection about 50 ms for a 4-second clip, language checks about
+10 ms after a 2.6 s first load. **Not measured:** Sarvam, Gemini, Whisper, or
+anything on your laptop.
+
+## Testing
+
+    npm test                                  # Node server and app logic
+    pip install pytest
+    python -m pytest backend/tests -q         # Python backend and every formula
+
+Stand-in engines and models prove the logic only. They say nothing about accuracy
+on real speech. `npm run evaluate` measures transcription against your own typed
+references.
+
+## Known limitations
+
+- Nothing has been run against the real Sarvam or Gemini APIs or the real Whisper model.
+- Phase 1 assumptions remain: Hinglish speakers, mobile first. The demos are two
+  invented personas (Asha, confident; Priya, beginner) with text only, so they
+  show no audio measurements.
+- Grammar, meaning and language labels depend on one LLM call.
+- The learner can answer unclear-word questions but cannot edit the transcript freely.
+- If the coach's voice cannot be made, "Hear it" uses the phone's voice.
+- See `CHECKLIST.md` for partial and blocked items.
+
+Sources: [Sarvam chat API](https://docs.sarvam.ai/api-reference/chat/chat-completions),
+[Sarvam-105B pricing](https://www.sarvam.ai/token-factory/models/sarvam-105b),
+[Saaras modes](https://docs.sarvam.ai/api/api-guides-tutorials/models/saaras),
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper).
+
+## Reconciliation method
+
+This runs only with `CROSS_CHECK=1`. By default the app shows the live Sarvam words
+straight away and feedback starts in the background, so the cards are usually
+ready when she presses "Get my feedback".
+
+
+1. **Normalise, for comparison only.** Case and punctuation are ignored, filler
+   spellings are merged, and Devanagari is matched with Romanised Hindi and a few
+   English words. Stored transcripts are never changed.
+2. **Align** with Needleman-Wunsch (gap 1), using word times as a hint.
+3. **Label** disagreements: substitution, insertion, deletion, repetition,
+   filler, language, script, timestamp, possible grammar normalisation.
+4. **Re-check** up to 3 disputed spans: both engines transcribe a short clip
+   with about a second either side.
+5. **Decide** each word:
+
+| Situation | Decision |
+| --- | --- |
+| Both agree | Accept (uncertain if Whisper probability < 0.35 and the audio is silent) |
+| Different words, one leads by 2 or more transcripts | Take it |
+| Different words, neither a filler, Whisper probability >= 0.85 | Take Whisper |
+| Different words otherwise | Show the likelier one, mark uncertain |
+| Only one engine, no sound at that time | Reject |
+| Only one engine, clips find it more often than not | Recover |
+| Only one engine, not found again twice | Reject |
+| Only one engine, Whisper probability >= 0.85, no contrary clip | Recover |
+| Otherwise | Leave out, mark uncertain |
+
+The thresholds are guesses that have not been tuned on labelled recordings.
+Sarvam returns no word confidence, and no combined confidence score is made up.
+Up to three uncertain words are put to the learner as a question; her answer is
+stored as `learner_confirmed_transcript` and changes nothing else.
+
+Segmentation differences are not labelled: Sarvam's REST response is compared
+word by word, not segment by segment.
+
+**Agreement** = 1 - (Levenshtein distance / longer token count). It is `null`
+unless both engines produced words. **Agreement is not accuracy**: both can be
+wrong in the same way.
+
+### Measuring accuracy on real speech
+
+1. With each speaker's permission, record WAV files and put them in
+   `eval/recordings/` (ignored by git).
+2. Copy `eval/reference.example.json` to `eval/recordings/reference.json`. Type
+   exactly what was said, including mistakes and fillers. List grammar errors
+   and code-switches that must survive.
+3. With `npm run whisper` running (it uses the Node code): `npm run evaluate` (uses Sarvam credit).
+
+It prints WER, CER, English and Hindi word recall, filler preservation, error and
+code-switch preservation and time, for Sarvam alone, Whisper alone and the
+reconciled text. WER = (substitutions + deletions + insertions) / reference
+words. Case and punctuation are ignored and the two Hindi scripts count as
+equal; nothing else is normalised. Do not assume the reconciled text is best
+until these numbers show it.
+
+| System | WER | CER | Fillers kept | Seconds |
+| --- | --- | --- | --- | --- |
+| Sarvam | not measured | | | |
+| Whisper | not measured | | | |
+| Reconciled | not measured | | | |
+
+## getFeedback
 
 Returns `{ praise, tryText, closer, text }`.
 
@@ -170,8 +348,7 @@ Returns `{ praise, tryText, closer, text }`.
 4. Sentences with a blocked word or a score are dropped. If no strength is
    left, the character's `defaultStrength` is used.
 
-A correction written in any other form is not picked up as a fix. Phase 2
-should pass the fix as structured data instead of a sentence.
+A correction written in any other form is not picked up as a fix.
 
 ## Swapping in final artwork
 
@@ -203,7 +380,8 @@ need a player added to `Avatar.jsx`.
 - The choice of coach and tone is not saved after the page is closed.
 - Sample lines have the same words in every tone; their clips differ in pace
   and temperature.
-- There is no browser-voice fallback.
+- Character clips have no browser-voice fallback. "Hear it" on the upgraded
+  answer does, as the Phase 2 brief asked.
 - The character screen shows the greeting and the tip. The other expression
   sample lines remain in `characters.json` but are not shown.
 
@@ -216,6 +394,13 @@ tested with the generated Sarvam clips. It has not been tried on a real phone.
 Phase 2 was checked at 375, 768 and 1280px with a simulated microphone and
 stand-in Sarvam and OpenAI servers. It has not been run against the real
 speech-to-text services, with real speech, or on a phone.
+
+Phase 2B was checked the same way, with a stand-in Whisper model. The real model
+has not been downloaded or run.
+
+The combined Phase 2 was checked at 375, 768 and 1280px with the real Python
+service and stand-in speech and feedback models. Silero VAD was run on real MP3
+speech.
 
 ## Asset licenses
 

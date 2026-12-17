@@ -4,7 +4,9 @@ import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import { SARVAM_WS, sarvamStreamUrl, sarvamTranscribe, whisperTranscribe } from './providers.js';
+import { createEngines } from './engines.js';
+import { SARVAM_WS, sarvamStreamUrl, sarvamTranscribe } from './providers.js';
+import { createCache, transcribeRecording } from './reconcile/pipeline.js';
 
 const MAX_STREAM_BYTES = 16000 * 2 * 35; // a little over 30s of 16kHz PCM16
 const MAX_STREAMS = 8;
@@ -14,38 +16,68 @@ const sameOrigin = (req) => {
   const { origin, host } = req.headers;
   if (!origin) return true;
   try {
-    return new URL(origin).host === host;
+    if (new URL(origin).host === host) return true;
+    // The dev proxy rewrites Host to 127.0.0.1: allow this computer talking to itself.
+    const local = new Set(['localhost', '127.0.0.1', '[::1]']);
+    return local.has(new URL(origin).hostname) && local.has(new URL(`http://${host}`).hostname);
   } catch {
     return false;
   }
 };
 
 export function createApp({ env = process.env, fetchImpl = fetch, sarvamWsUrl = SARVAM_WS, staticDir } = {}) {
-  const keys = { sarvam: env.SARVAM_API_KEY?.trim(), whisper: env.OPENAI_API_KEY?.trim() };
+  const keys = { sarvam: env.SARVAM_API_KEY?.trim() };
+  const engines = createEngines(env, fetchImpl);
+  const cache = createCache();
   const language = env.SARVAM_STT_LANGUAGE || 'hi-IN';
   const app = express();
 
-  app.get('/health', (_req, res) => res.json({ sarvam: Boolean(keys.sarvam), whisper: Boolean(keys.whisper) }));
+  app.get('/health', async (_req, res) => res.json({ sarvam: Boolean(keys.sarvam), whisper: Boolean(await engines.whisper()) }));
 
-  app.post('/transcribe', express.raw({ type: 'audio/wav', limit: '1.2mb' }), async (req, res) => {
-    const provider = req.query.provider === 'whisper' ? 'whisper' : 'sarvam';
+  const wavBody = express.raw({ type: 'audio/wav', limit: '1.2mb' });
+  const sessionOf = (req) => String(req.headers['x-session-id'] ?? 'anon').replace(/[^\w-]/g, '').slice(0, 64);
+  const checkAudio = (req, res, next) => {
     if (!sameOrigin(req)) return res.status(403).json({ error: 'Origin not allowed' });
-    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'Send WAV audio' });
-    if (!keys[provider]) return res.status(503).json({ error: `No API key for ${provider}` });
+    if (!Buffer.isBuffer(req.body) || req.body.length <= 44) return res.status(400).json({ error: 'Send WAV audio' });
+    return next();
+  };
+
+  // One engine, one transcript. Used for live Whisper chunks and as a fallback.
+  app.post('/transcribe', wavBody, checkAudio, async (req, res) => {
+    const provider = req.query.provider === 'whisper' ? 'whisper' : 'sarvam';
+    const engine = provider === 'whisper'
+      ? await engines.whisper()
+      : keys.sarvam && ((wav) => sarvamTranscribe(wav, { apiKey: keys.sarvam, language, fetchImpl }));
+    if (!engine) return res.status(503).json({ error: `${provider} is not available` });
     try {
-      const options = { apiKey: keys[provider], fetchImpl };
-      const result = provider === 'whisper'
-        ? await whisperTranscribe(req.body, {
-          ...options,
-          model: env.WHISPER_MODEL || 'whisper-1',
-          language: env.WHISPER_LANGUAGE ?? 'hi',
-        })
-        : await sarvamTranscribe(req.body, { ...options, language });
-      return res.json(result);
+      return res.json(await engine(req.body));
     } catch (error) {
       console.error(`${provider} transcription failed: ${error.message}`);
       return res.status(error.status ?? 502).json({ error: error.message });
     }
+  });
+
+  // Both engines, compared and merged.
+  app.post('/reconcile', wavBody, checkAudio, async (req, res) => {
+    try {
+      const result = await transcribeRecording(req.body, {
+        engines: { sarvam: engines.sarvam, whisper: await engines.whisper() },
+        maxRetries: Math.max(0, Number(env.RECONCILE_MAX_RETRIES ?? 3) || 0),
+        cache,
+        session: sessionOf(req),
+        config: engines.config,
+      });
+      return res.json(result);
+    } catch (error) {
+      console.error(`Reconciliation failed: ${error.message}`);
+      return res.status(500).json({ error: 'Transcription failed' });
+    }
+  });
+
+  app.delete('/reconcile', (req, res) => {
+    if (!sameOrigin(req)) return res.status(403).end();
+    cache.clear(sessionOf(req));
+    return res.status(204).end();
   });
 
   if (staticDir && existsSync(staticDir)) app.use(express.static(staticDir));

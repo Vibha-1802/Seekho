@@ -14,8 +14,12 @@
     "audio:estimate": "node scripts/generate-audio.js estimate",
     "audio:audition": "node scripts/generate-audio.js audition",
     "audio:generate": "node scripts/generate-audio.js generate",
-    "server": "node server/index.js",
-    "start": "vite build && node server/index.js"
+    "server": "python -m backend",
+    "start": "vite build && python -m backend",
+    "whisper": "python whisper_service/server.py",
+    "evaluate": "node scripts/evaluate.js",
+    "server:node": "node server/index.js",
+    "test:python": "python -m pytest backend/tests -q"
   },
   "dependencies": {
     "@fontsource/baloo-2": "^5.3.1",

@@ -1,0 +1,20 @@
+{
+  "note": "x_norm = clip((x - lower) / (upper - lower), 0, 1). Bounds are assumptions.",
+  "speaking_rate": [0, 180],
+  "articulation_rate": [0, 220],
+  "response_latency": [0, 8],
+  "pause_frequency": [0, 20],
+  "pause_mean": [0, 3],
+  "pause_max": [0, 6],
+  "pause_std": [0, 2],
+  "filler_frequency": [0, 15],
+  "switching_frequency": [0, 20],
+  "repeated_hindi_phrases": [0, 3],
+  "explicit_help": [0, 2],
+  "explicit_discomfort": [0, 2],
+  "explicit_harder": [0, 1],
+  "explicit_reassurance": [0, 2],
+  "explicit_vocabulary_help": [0, 2],
+  "explicit_fluency_request": [0, 1],
+  "apologies": [0, 3]
+}

@@ -1,0 +1,2 @@
+# Meaning comparison across attempts (Module 6). Downloads a large model on first use.
+sentence-transformers

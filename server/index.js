@@ -13,5 +13,6 @@ const port = Number(process.env.PORT) || 8787;
 const host = process.env.HOST || '127.0.0.1';
 createApp({ staticDir: resolve(root, 'dist') }).listen(port, host, () => {
   console.log(`Didi server on http://${host}:${port}`);
-  console.log(`Sarvam key: ${process.env.SARVAM_API_KEY ? 'found' : 'missing'}, OpenAI key: ${process.env.OPENAI_API_KEY ? 'found' : 'missing (Whisper is off)'}`);
+  console.log(`Sarvam key: ${process.env.SARVAM_API_KEY ? 'found' : 'missing'}, OpenAI key: ${process.env.OPENAI_API_KEY ? 'found' : 'not set (not needed for local Whisper)'}`);
+  console.log('For cross-checked transcripts also run: npm run whisper');
 });

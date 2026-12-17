@@ -6,6 +6,8 @@ const api = `http://127.0.0.1:${process.env.API_PORT || 8787}`;
 const proxy = {
   '/health': api,
   '/transcribe': api,
+  '/reconcile': api,
+  '/api': api,
   '/stream': { target: api, ws: true },
 };
 

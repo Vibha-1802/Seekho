@@ -1,0 +1,1 @@
+{"boundary_detection": 0.25, "grammar_identification": 0.25, "translation": 0.20, "meaning_preservation": 0.15, "json_validity": 0.10, "latency": 0.05}

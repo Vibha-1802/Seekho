@@ -1,0 +1,21 @@
+{
+  "note": "Engineering assumptions, not validated on learner data. Change freely.",
+  "pause_ms": 500,
+  "vad_threshold": 0.5,
+  "vad_min_silence_ms": 100,
+  "vad_speech_pad_ms": 30,
+  "long_initial_silence_s": 4.0,
+  "long_pause_s": 2.0,
+  "very_slow_wpm": 60,
+  "frequent_restarts": 3,
+  "repeated_apologies": 2,
+  "sudden_switch_run": 3,
+  "ngram_max": 3,
+  "min_english_words_for_ttr": 10,
+  "min_words_for_indices": 5,
+  "index_min_coverage": 0.5,
+  "similarity_threshold": 0.8,
+  "bayes_prior_alpha": 1.0,
+  "bayes_prior_beta": 1.0,
+  "session_ttl_minutes": 30
+}

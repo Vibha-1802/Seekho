@@ -2,10 +2,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRecorder, microphoneSupported } from '../services/audio/recorder.js';
 import { SAMPLE_RATE } from '../services/audio/wav.js';
-import { getAvailability } from '../services/transcription/api.js';
+import { forgetRecording, getAvailability, postReconcile } from '../services/transcription/api.js';
 import { createSession } from '../services/transcription/session.js';
 import { debugEnabled, getMode, saveMode } from '../services/transcription/settings.js';
 import { stopSpeaking } from '../utils/speak.js';
+import { analyseAttempt, deleteAttempt } from '../services/analysis.js';
+import demos from '../data/demoTranscripts.json';
+import Dashboard from './Dashboard.jsx';
+import FeedbackCards from './FeedbackCards.jsx';
 import DebugPanel from './DebugPanel.jsx';
 import RecordPrompt from './RecordPrompt.jsx';
 import RecordingScreen from './RecordingScreen.jsx';
@@ -18,7 +22,7 @@ const problemFor = (error) => {
 };
 
 export default function SpeakFlow({ onBack, onBusy }) {
-  const [stage, setStage] = useState('prompt'); // prompt | starting | recording | finishing | review
+  const [stage, setStage] = useState('prompt'); // prompt | starting | recording | finishing | review | feedback
   const [mode, setMode] = useState(getMode);
   const [available, setAvailable] = useState(null);
   const [problem, setProblem] = useState(null);
@@ -29,7 +33,13 @@ export default function SpeakFlow({ onBack, onBusy }) {
   const [audioUrl, setAudioUrl] = useState('');
   const [retrying, setRetrying] = useState(false);
   const [logs, setLogs] = useState([]);
+  const [analysis, setAnalysis] = useState(null); // { result, demo }
+  const [thinking, setThinking] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
+  const [answers, setAnswers] = useState({});
+  const [provider, setProvider] = useState('auto');
   const run = useRef({ id: 0 }); // the recorder and session in use
+  const early = useRef(null); // feedback started as soon as the words are shown: { id, promise, seen }
 
   const log = useCallback((line) => setLogs((all) => [...all.slice(-40), line]), []);
 
@@ -39,12 +49,20 @@ export default function SpeakFlow({ onBack, onBusy }) {
     return () => { live = false; };
   }, []);
 
+  const dropEarly = useCallback(() => {
+    // Feedback she never opened is not kept.
+    const pending = early.current;
+    early.current = null;
+    if (pending && !pending.seen) pending.promise.then((r) => r.result && deleteAttempt(r.result.attempt_id));
+  }, []);
+
   const discard = useCallback(() => {
+    dropEarly();
     const { recorder, session } = run.current;
     run.current = { id: run.current.id + 1 };
     session?.abort();
     recorder?.stop();
-  }, []);
+  }, [dropEarly]);
   useEffect(() => discard, [discard]);
 
   useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
@@ -65,6 +83,21 @@ export default function SpeakFlow({ onBack, onBusy }) {
     setTranscripts(results);
     setAudioUrl(URL.createObjectURL(blob));
     setStage('review');
+    const words = results[0];
+    if (words?.upload && words.fullText) {
+      // Start the coach now, so the cards are ready (or nearly) when she asks.
+      const promise = words.upload
+        .then((saved) => { if (saved) setTranscripts((all) => all.map((t, i) => (i ? t : { ...t, saved }))); return saved; })
+        .then((saved) => analyseAttempt(saved
+          ? { recording_id: saved.recording_id, confirmed_transcript: words.fullText, provider }
+          : { transcript: words.fullText, provider })
+          .then((result) => ({ result, demo: saved ? false : 'words' })))
+        .catch((error) => {
+          log(`feedback: ${error.message}`);
+          return { error };
+        });
+      early.current = { id, promise, seen: false };
+    }
   }
 
   async function record() {
@@ -74,6 +107,10 @@ export default function SpeakFlow({ onBack, onBusy }) {
     if (!microphoneSupported()) return setProblem('unsupported');
     discard();
     const id = run.current.id;
+    setAnalysis(null);
+    setAnswers({});
+    setFeedbackError('');
+    setThinking(false);
     setStage('starting');
     setSeconds(0);
     setStreams([]);
@@ -86,7 +123,9 @@ export default function SpeakFlow({ onBack, onBusy }) {
       // With no answer from the server, still try: the recording is kept either way.
       const session = createSession({
         mode,
+        reconcile: postReconcile,
         available: keys.offline ? { sarvam: true, whisper: false } : keys,
+        quick: !keys.cross_check,
         onUpdate: (next) => run.current.id === id && setStreams(next),
         log: (line) => run.current.id === id && log(line),
       });
@@ -126,7 +165,47 @@ export default function SpeakFlow({ onBack, onBusy }) {
     setRetrying(false);
   }
 
+  async function openEarly() {
+    const { id } = run.current;
+    const pending = early.current;
+    pending.seen = true;
+    setThinking(true);
+    setFeedbackError('');
+    const ready = await pending.promise;
+    if (run.current.id !== id) return;
+    setThinking(false);
+    if (ready.error) {
+      early.current = null; // a press on the button again starts over
+      setFeedbackError('Feedback is not ready just now. Your recording is safe, so you can try again.');
+      return;
+    }
+    setAnalysis(ready);
+    setStage('feedback');
+  }
+
+  async function feedback(body, demo) {
+    const { id } = run.current;
+    setThinking(true);
+    setFeedbackError('');
+    try {
+      const result = await analyseAttempt({ ...body, provider });
+      if (run.current.id !== id) return;
+      setAnalysis({ result, demo });
+      setStage('feedback');
+    } catch (error) {
+      if (run.current.id !== id) return;
+      log(`feedback: ${error.message}`);
+      setFeedbackError('Feedback is not ready just now. Your recording is safe, so you can try again.');
+    }
+    setThinking(false);
+  }
+
   function reset(message) {
+    dropEarly();
+    setAnalysis(null);
+    setAnswers({});
+    setFeedbackError('');
+    setThinking(false);
     discard();
     setAudioUrl('');
     setTranscripts([]);
@@ -143,6 +222,29 @@ export default function SpeakFlow({ onBack, onBusy }) {
     <>
       {(stage === 'prompt' || stage === 'starting') && (
         <RecordPrompt problem={problem} notice={notice} busy={stage === 'starting'} onRecord={record} onBack={onBack} />
+      )}
+      {stage === 'prompt' && (
+        <div className="demo-row">
+          {demos.map((d) => (
+            <button key={d.id} type="button" className="secondary" disabled={thinking} onClick={() => feedback({ demo_id: d.id }, true)}>
+              Load demo: {d.label}
+            </button>
+          ))}
+          {feedbackError && <p role="alert">{feedbackError}</p>}
+        </div>
+      )}
+      {stage === 'feedback' && (
+        <FeedbackCards
+          result={analysis.result}
+          demo={analysis.demo}
+          onAgain={() => reset('')}
+          onDone={() => (analysis.demo === true ? reset('') : onBack())}
+          onDelete={async () => {
+            await deleteAttempt(analysis.result.attempt_id);
+            forgetRecording();
+            reset('Your attempt is deleted.');
+          }}
+        />
       )}
       {recording && (
         <RecordingScreen
@@ -162,8 +264,30 @@ export default function SpeakFlow({ onBack, onBusy }) {
           retrying={retrying}
           onRetry={retry}
           onAgain={() => reset('')}
-          onDelete={() => reset('Your recording is deleted.')}
+          onDelete={() => { forgetRecording(); reset('Your recording is deleted.'); }}
+          onConfirm={(text, chosen) => {
+            setAnswers(chosen);
+            setTranscripts((all) => all.map((t) => (t.result ? { ...t, result: { ...t.result, learner_confirmed_transcript: text } } : t)));
+          }}
+          thinking={thinking}
+          feedbackError={feedbackError}
+          onFeedback={transcripts[0]?.fullText
+            ? () => (early.current ? openEarly() : transcripts[0].result
+              ? feedback({ recording_id: transcripts[0].result.recording_id, answers }, false)
+              : transcripts[0].saved
+                ? feedback({ recording_id: transcripts[0].saved.recording_id, confirmed_transcript: transcripts[0].fullText }, false)
+                : feedback({ transcript: transcripts[0].fullText }, 'words'))
+            : undefined}
         />
+      )}
+      {debugEnabled() && analysis && <Dashboard result={analysis.result} />}
+      {debugEnabled() && (
+        <label className="debug">
+          Feedback model{' '}
+          <select value={provider} onChange={(e) => setProvider(e.target.value)}>
+            {['auto', 'sarvam', 'gemini', 'sarvam30b', 'gptoss', 'compare'].map((p) => <option key={p}>{p}</option>)}
+          </select>
+        </label>
       )}
       {debugEnabled() && (
         <DebugPanel

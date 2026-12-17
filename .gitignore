@@ -5,3 +5,8 @@ dist/
 !.env.example
 auditions/
 *.part
+__pycache__/
+.venv/
+eval/recordings/
+/data/
+eval/annotations.json

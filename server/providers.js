@@ -8,7 +8,9 @@ export const SARVAM_WS = 'wss://api.sarvam.ai/speech-to-text-realtime/ws';
 const WHISPER_PROMPT = 'Hinglish. हाँ, so, मतलब, actually, ठीक है।';
 
 const ms = (seconds) => Math.round((seconds ?? 0) * 1000);
-const toWord = (w) => ({ word: w.text ?? w.word, startMs: ms(w.start), endMs: ms(w.end) });
+// Missing times stay null; they are never filled in with zero.
+const at = (seconds) => (seconds === undefined || seconds === null ? null : ms(seconds));
+const toWord = (w) => ({ word: w.text ?? w.word, startMs: at(w.start), endMs: at(w.end) });
 
 export function sarvamStreamUrl(base, language) {
   const query = new URLSearchParams({
@@ -41,10 +43,10 @@ const wavForm = (wav) => {
 };
 
 /** Returns { text, words, segments } with times in milliseconds. */
-export async function sarvamTranscribe(wav, { apiKey, language, fetchImpl }) {
+export async function sarvamTranscribe(wav, { apiKey, language, mode = 'codemix', fetchImpl }) {
   const form = wavForm(wav);
   form.append('model', 'saaras:v4');
-  form.append('mode', 'codemix');
+  form.append('mode', mode);
   form.append('language_code', language);
   form.append('timestamp_granularity', 'word');
   const data = await post(SARVAM_REST, { 'api-subscription-key': apiKey }, form, fetchImpl);

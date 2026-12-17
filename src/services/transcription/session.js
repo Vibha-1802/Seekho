@@ -14,6 +14,8 @@ export function createSession({
   available = { sarvam: true, whisper: false },
   providers = PROVIDERS,
   post = postAudio,
+  reconcile = null, // compares both engines on the whole recording after Done
+  quick = false, // show the live words at once and send the audio in the background
   onUpdate = () => {},
   log = () => {},
 } = {}) {
@@ -67,6 +69,34 @@ export function createSession({
     return null;
   }
 
+  /** The cross-checked transcript, or null to fall back to the live words. */
+  async function reconciled(audioDurationMs) {
+    try {
+      const result = await reconcile(pcmToWav(joinPcm(chunks)));
+      log(`reconciled in ${result.transcription_metadata.totalProcessingMs}ms, cross-checked: ${result.cross_verified}`);
+      if (result.status === 'silent') {
+        return { ...buildTranscript('reconciled', [], { audioDurationMs, recordingId }), result };
+      }
+      if (result.status !== 'ok') {
+        const why = Object.entries(result.transcription_metadata?.providers ?? {}).map(([name, p]) => `${name}: ${p.status}${p.error ? ` (${p.error})` : ''}`);
+        log(`reconciliation ${result.status}. ${why.join('; ')}`);
+        return null;
+      }
+      const tokens = result.aligned_tokens.filter((t) => t.selected);
+      const words = tokens.filter((t) => t.startMs !== null).map((t) => ({ word: t.selected, startMs: t.startMs, endMs: t.endMs }));
+      const segment = {
+        text: result.reconciled_transcript,
+        startMs: words[0]?.startMs ?? null,
+        endMs: words.at(-1)?.endMs ?? null,
+        words,
+      };
+      return { ...buildTranscript('reconciled', [segment], { audioDurationMs, recordingId }), result };
+    } catch (error) {
+      log(`reconciliation failed: ${error.message}`);
+      return null;
+    }
+  }
+
   const first = mode === 'compare' ? ['sarvam', 'whisper'] : [mode];
 
   return {
@@ -91,6 +121,25 @@ export function createSession({
 
       if (mode === 'compare') return results.map(build);
 
+      const heard = results.filter((r) => !r.provider.failed && r.segments.length).at(-1);
+      if (reconcile && quick && heard) {
+        // No waiting: the words she saw are the transcript. The audio goes to the server
+        // for pauses and timings while she reads them.
+        const upload = reconcile(pcmToWav(joinPcm(chunks))).then((result) => {
+          log(`audio saved in ${result.transcription_metadata?.totalProcessingMs}ms (${result.status})`);
+          return result.status === 'ok' || result.status === 'silent' ? result : null;
+        }).catch((error) => {
+          log(`audio upload failed: ${error.message}`);
+          return null;
+        });
+        return [{ ...build(heard), upload }];
+      }
+
+      if (reconcile) {
+        const merged = await reconciled(audioDurationMs);
+        if (merged) return [merged];
+      }
+
       // The last provider to join is the one that did not fail.
       const good = results.filter((r) => !r.provider.failed && r.segments.length).at(-1);
       if (good) return [build(good)];
@@ -102,7 +151,11 @@ export function createSession({
       // Partial words are better than none, and the review screen offers a retry.
       return [{ ...build(partial ?? { name: mode, segments: [] }), incomplete: true }];
     },
-    retry: () => transcribeFile([mode === 'whisper' ? 'whisper' : 'sarvam', mode === 'whisper' ? 'sarvam' : 'whisper']),
+    async retry() {
+      const length = Math.round((joinPcm(chunks).length / SAMPLE_RATE) * 1000);
+      const merged = reconcile && mode !== 'compare' && await reconciled(length);
+      return merged || transcribeFile([mode === 'whisper' ? 'whisper' : 'sarvam', mode === 'whisper' ? 'sarvam' : 'whisper']);
+    },
     abort() {
       stopped = true;
       live.forEach((l) => l.provider.abort());

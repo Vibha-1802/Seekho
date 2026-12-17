@@ -1,0 +1,8 @@
+{
+  "vocabulary_support": {"switch_after_pause": 0.35, "hindi_substitution_retrieval": 0.30, "incomplete_lexical": 0.20, "explicit_vocabulary_help": 0.15},
+  "grammar_support": {"recurring_grammar": 0.40, "unresolved_grammar": 0.35, "grammar_meaning_interference": 0.25},
+  "sentence_construction_support": {"incomplete_thoughts": 0.35, "false_starts": 0.25, "repeated_construction": 0.20, "explicit_help": 0.20},
+  "fluency_support": {"interrupted_abandoned": 0.35, "filler_hesitation": 0.25, "interruptions_affecting_completion": 0.25, "explicit_fluency_request": 0.15},
+  "additional_encouragement": {"explicit_discomfort": 0.45, "explicit_reassurance": 0.30, "apologies": 0.25},
+  "independent_practice_readiness": {"self_correction": 0.30, "completed_thoughts": 0.30, "applied_concepts": 0.25, "explicit_harder": 0.15}
+}

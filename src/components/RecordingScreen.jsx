@@ -29,7 +29,7 @@ export default function RecordingScreen({ seconds, analyser, streams, compare, f
         </div>
         <p role="timer">{whole} of {MAX_SECONDS} seconds</p>
         <Waveform analyser={analyser} />
-        <p>{finishing ? 'Just a moment, writing your last words…' : seconds >= ENCOURAGE_AT ? 'Lovely. Finish your thought.' : `${character.name} is listening.`}</p>
+        <p>{finishing ? 'Just a moment, checking your words carefully…' : seconds >= ENCOURAGE_AT ? 'Lovely. Finish your thought.' : `${character.name} is listening.`}</p>
         <button type="button" className="primary big" onClick={onDone} disabled={finishing}>Done</button>
       </div>
       <LiveTranscript streams={streams} compare={compare} />

@@ -1,0 +1,131 @@
+"""False-correction guard. Every action is logged for the debug panel."""
+import difflib
+import json
+import re
+
+from ..settings import CONFIG, ROOT
+from ..text import describe, tokenize
+from .nlp import english_model
+from .tokens import find, span_info
+
+BANNED = ["wrong", "mistake", "mistakes", "bad", "fail", "failed", "failure", "incorrect", "error", "errors", "poor"]
+
+
+def banned_words():
+    blocked = json.loads((ROOT / "src/data/characters.json").read_text(encoding="utf-8"))["blockedWords"]
+    return sorted(set(BANNED) | {w.lower() for w in blocked})
+
+
+def unsafe(text, transcript=""):
+    """Banned or score-like wording that she did not say herself."""
+    said = transcript.lower()
+    hits = [w for w in banned_words() if re.search(rf"\b{re.escape(w)}\b", text or "", re.I)
+            and not re.search(rf"\b{re.escape(w)}\b", said)]
+    if re.search(r"\d+\s*(/\s*\d+|%|out of\s+\d+)", text or ""):
+        hits.append("score")
+    return hits
+
+
+def _same(a, b):
+    return [describe(w)["key"] for w in tokenize(a)] == [describe(w)["key"] for w in tokenize(b)]
+
+
+def check_fix(fix, tokens, log, label="one_fix"):
+    """The fix, or None if any rule rejects it."""
+    if not fix:
+        return None
+
+    def drop(reason):
+        log.append({"target": label, "action": "dropped", "original": fix["original"], "reason": reason})
+        return None
+
+    info = span_info(tokens, fix["original"])
+    if info["token_span"] is None:
+        return drop("original is not in the transcript")
+    if _same(fix["original"], fix["suggested"]):
+        return drop("suggestion is identical")
+    if info["uncertain"]:
+        return drop("transcript segment is uncertain")
+    valid = json.loads((CONFIG / "indian_english.json").read_text(encoding="utf-8"))
+    hit = next((v for v in valid if v.lower() in fix["original"].lower()), None)
+    if hit:
+        return drop(f"valid Indian English: {hit}")
+    part = tokens[info["token_span"][0]:info["token_span"][1] + 1]
+    if part and all(t["lang"] == "hindi" for t in part):
+        return drop("Hindi is not an error")
+    nlp = english_model()
+    if nlp:  # contradiction check: the suggestion must not introduce a verb-agreement clash
+        for word in nlp(fix["suggested"]):
+            subject = next((c for c in word.children if c.dep_ == "nsubj"), None)
+            if subject and subject.lower_ in ("he", "she", "it") and word.tag_ == "VBP" \
+                    and not any(c.dep_ == "aux" for c in word.children):
+                return drop("spaCy finds a verb-agreement clash in the suggestion")
+    return {**fix, **info}
+
+
+def new_names(text, transcript):
+    """Capitalised names and places in text that she never said."""
+    said = [describe(w)["key"] for w in tokenize(transcript)]
+    nlp = english_model()
+    if nlp:
+        names = {t.text for e in nlp(text).ents if e.label_ in ("PERSON", "GPE", "LOC", "ORG", "NORP") for t in e}
+    else:
+        names = set()
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        names |= {w.strip(".,!?'\"") for w in sentence.split()[1:] if w[:1].isupper()}
+    names -= {"I", "I'm", "I've", "I'd", "I'll", "English", "Hindi", ""}
+    heard = lambda key: any(difflib.SequenceMatcher(None, key, s).ratio() >= 0.75 for s in said)
+    return sorted(n for n in names if n[:1].isupper() and not heard(describe(n)["key"]))
+
+
+DEVANAGARI = re.compile(r"[\u0900-\u097F]")
+THIRD_PERSON = re.compile(r"\b(the learner|learner|she|her|hers)\b", re.I)
+
+
+def not_english(text):
+    """Learner-facing English must be in Latin letters; the goal is English, not Hindi."""
+    return bool(text) and bool(DEVANAGARI.search(text))
+
+
+def learner_text(analysis):
+    """Every LLM field the learner may see."""
+    fix = analysis.get("one_fix") or {}
+    bridge = analysis.get("bridge") or {}
+    return [analysis.get("strength_line", ""), analysis.get("upgraded_answer", ""), analysis.get("next_step", ""),
+            analysis.get("next_step_simple", ""), fix.get("suggested", ""), fix.get("why", ""),
+            fix.get("why_simple", ""), bridge.get("english", "")]
+
+
+def apply(analysis, tokens, transcript):
+    """Cleaned copy of the LLM analysis plus the log."""
+    log, out = [], dict(analysis)
+    out["patterns"] = [p for p in (check_fix(p, tokens, log, f"pattern {p['concept_id']}") for p in analysis.get("patterns", [])) if p]
+    fix = check_fix(analysis.get("one_fix"), tokens, log)
+    if fix and unsafe(f"{fix['suggested']} . {fix.get('why', '')}", transcript):
+        log.append({"target": "one_fix", "action": "dropped", "reason": "banned wording"})
+        fix = None
+    if fix and (not_english(fix["suggested"]) or not_english(fix.get("why", ""))):
+        log.append({"target": "one_fix", "action": "dropped", "reason": "suggestion is not in English"})
+        fix = None
+    out["one_fix"] = fix
+    bridge = analysis.get("bridge")
+    if bridge and (find(tokens, bridge["hindi"]) is None or unsafe(bridge["english"], transcript)
+                   or not_english(bridge["english"])):
+        log.append({"target": "bridge", "action": "dropped",
+                    "reason": "Hindi not in transcript, English part not in English, or banned wording"})
+        out["bridge"] = None
+    upgraded = analysis.get("upgraded_answer", "")
+    added = new_names(upgraded, transcript) if upgraded else []
+    if added or unsafe(upgraded, transcript) or not_english(upgraded):
+        log.append({"target": "upgraded_answer", "action": "removed",
+                    "reason": f"adds {', '.join(added)}" if added else "not in English" if not_english(upgraded)
+                    else "banned wording"})
+        out["upgraded_answer"] = ""
+    for key in ("strength_line", "next_step", "next_step_simple"):
+        text = out.get(key, "")
+        if unsafe(text, transcript) or not_english(text) or THIRD_PERSON.search(text or ""):
+            log.append({"target": key, "action": "replaced with default",
+                        "reason": "banned wording, not in English, or not spoken to the learner"})
+            out[key] = ""
+    out["strengths"] = [s for s in out.get("strengths", []) if not unsafe(s["text"], transcript)]
+    return out, log

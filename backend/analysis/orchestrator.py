@@ -1,0 +1,166 @@
+"""Runs every module for one attempt. One failing module never stops the rest."""
+import asyncio
+import time
+import uuid
+
+from .. import audio
+from ..llm.providers import analyse_with_fallback
+from ..settings import config
+from . import behaviour, feedback, guard, hinglish, linguistic, nlp, patterns, progression, semantic, speech_math
+from .tokens import build
+
+LLM_FIELDS_LEARNER = ("strength_line", "one_fix", "upgraded_answer")
+
+
+class Timer:
+    def __init__(self):
+        self.times, self.errors = {}, {}
+
+    def run(self, name, fn, fallback):
+        started = time.perf_counter()
+        try:
+            return fn()
+        except Exception as problem:
+            self.errors[name] = str(problem)
+            print(f"Module {name} failed: {problem}")
+            return fallback
+        finally:
+            self.times[name] = round((time.perf_counter() - started) * 1000, 1)
+
+
+async def analyse(record, store, learner, providers, *, answers=None, confirmed=None, choice="auto",
+                  exercise="tell-me-about-yourself", similarity=None):
+    """record: {transcription, wav or None, speech (cached VAD)}."""
+    thresholds = config("thresholds")
+    timer = Timer()
+    transcription = record["transcription"]
+    tokens, disputed, confirmed_text = build(transcription, answers, confirmed)
+    transcript = confirmed_text or transcription["reconciled_transcript"]
+    attempt_id = record.setdefault("attempt_id", str(uuid.uuid4()))
+    history = store.history(learner, exclude=attempt_id)
+
+    async def vad():
+        if record.get("wav") is None or "speech" in record:
+            return
+        started = time.perf_counter()
+        try:  # audio measurements never change when the transcript is edited
+            def work():
+                samples = audio.decode(record["wav"])
+                return audio.speech_intervals(samples, thresholds), samples.size / audio.RATE
+            record["speech"], record["duration"] = await asyncio.to_thread(work)
+        except Exception as problem:
+            timer.errors["vad"] = str(problem)
+            print(f"VAD failed: {problem}")
+        timer.times["vad"] = round((time.perf_counter() - started) * 1000, 1)
+
+    evidence = timer.run("nlp_evidence", lambda: nlp.evidence(tokens, thresholds),
+                         {"tokens": [], "immediate_restarts": [], "spacy_agreement_candidates": [], "repeated_ngrams": {}})
+    past = progression.history_for_llm(history)
+
+    async def language_model():
+        if not tokens or not providers:
+            return None, []
+        started = time.perf_counter()
+        data = {**evidence, "history": past}
+        chosen, runs = await analyse_with_fallback(providers, choice, transcript, data)
+        if chosen:
+            raw = chosen["analysis"].model_dump()
+            banned = guard.unsafe(" . ".join(guard.learner_text(raw)), transcript)
+            if banned:  # ask once more before falling back to safe defaults
+                retry, more = await analyse_with_fallback(
+                    providers, chosen["provider"], transcript, data,
+                    f"Your learner-facing text used {', '.join(banned)}. Rewrite it without those words.")
+                runs += more
+                chosen = retry or chosen
+        timer.times["llm"] = round((time.perf_counter() - started) * 1000, 1)
+        return chosen, runs
+
+    (chosen, runs), _ = await asyncio.gather(language_model(), vad())
+    llm, guard_log = None, []
+    if chosen:
+        llm, guard_log = timer.run("guard", lambda: guard.apply(chosen["analysis"].model_dump(), tokens, transcript),
+                                   (None, [{"target": "all", "action": "dropped", "reason": "guard failed"}]))
+    if llm:
+        by_index = {label["i"]: label for label in llm["token_labels"]}
+        for t in tokens:
+            label = by_index.get(t["i"])
+            if label and not t["filler"]:
+                t["lang"], t["pos"] = label["lang"], label["pos"]
+    sentences = [s for s in (llm or {}).get("sentences", []) if 0 <= s["start"] <= s["end"] < len(tokens)]
+    events = (llm or {}).get("events", [])
+    speech, duration = record.get("speech"), record.get("duration")
+
+    empty_math = {"metrics": {}, "pauses": [], "timeline": None}
+    math = timer.run("speech_math", lambda: speech_math.analyse(tokens, speech, duration, sentences, events, disputed, thresholds), empty_math)
+    labelled = bool(tokens) and all(t["lang"] != "unknown" for t in tokens)
+    english = timer.run("linguistic", lambda: linguistic.analyse(
+        tokens, llm, sentences, events, set(past.get("concept_ids", [])), evidence,
+        transcription["cross_verified"], thresholds), {"patterns": [], "vocabulary": {"ttr": {"value": None}}})
+    mix = timer.run("hinglish", lambda: hinglish.analyse(tokens, sentences, math["pauses"], speech is not None, labelled, thresholds),
+                    {"metrics": {}, "learning_opportunities": []})
+    meaning, thoughts = timer.run("semantic", lambda: semantic.analyse(tokens, llm), ({"strengths": []}, []))
+    app_events = [e for e in store.events(learner) if e["attempt"] == attempt_id]
+    rates = [a["speaking_rate"] for a in history if a.get("speaking_rate")]
+    seen = timer.run("behaviour", lambda: behaviour.analyse(
+        tokens, events, math["pauses"], speech, math["metrics"].get("speaking_rate", {}), sentences, rates,
+        app_events, thresholds, transcript), {"observations": []})
+    earlier = set(past.get("concept_ids", []))
+    chances = [c for c in (llm or {}).get("concept_checks", []) if c["concept_id"] in earlier and c["had_opportunity"]]
+    applied = sum(c["used_correctly"] for c in chances) / len(chances) if chances else None
+    found = timer.run("patterns", lambda: patterns.recognise(
+        math, mix, english, meaning, seen, events, sentences, tokens, config("pattern_weights"),
+        config("normalisation"), thresholds, labelled, llm is not None, applied), None)
+
+    cards = timer.run("feedback", lambda: feedback.cards(llm, tokens), feedback.cards(None, []))
+    current = {
+        "id": attempt_id, "exercise": exercise, "created": record.setdefault("created_at", time.time()),
+        "original_transcripts": {"sarvam": transcription["raw_sarvam_transcript"], "whisper": transcription["raw_whisper_transcript"]},
+        "reconciled_transcript": transcription["reconciled_transcript"], "confirmed_transcript": confirmed_text,
+        "speaking_rate": math["metrics"].get("speaking_rate", {}).get("value"),
+        "speech_features": {k: v.get("value") for k, v in math["metrics"].items()},
+        "patterns": [{"id": p["id"], "status": p["status"], "count": p["count"]} for p in english["patterns"]],
+        "thoughts": thoughts, "indices": {k: v["value"] for k, v in (found or {}).get("learner_support_indices", {}).items()},
+        "introduced_words": progression.introduced_words((llm or {}).get("one_fix")),
+        "concept_checks": (llm or {}).get("concept_checks", []), "word_checks": (llm or {}).get("word_checks", []),
+        "rethought": (llm or {}).get("rethought", []), "feedback": cards,
+    }
+    all_events = store.events(learner)
+    extra = {"similarity": similarity} if similarity else {}
+    progress = timer.run("progression", lambda: progression.compute(
+        history, current, all_events, thresholds["similarity_threshold"], **extra), {})
+    store.save_attempt(attempt_id, learner, exercise, current, created=current["created"])
+
+    limitations = ["Agreement between engines is not accuracy.", "Thresholds and weights are untested assumptions."]
+    if llm is None:
+        limitations.append("No language model result: grammar, meaning and language labels are unavailable.")
+    if speech is None:
+        limitations.append("No audio measurements for this attempt.")
+    found = found or {}
+    return {
+        "recording_id": transcription["recording_id"], "attempt_id": attempt_id,
+        "audio_metadata": {"has_audio": record.get("wav") is not None, "duration_s": duration},
+        "transcription_metadata": {"cross_verified": transcription["cross_verified"],
+                                   "agreement": transcription["agreement_statistics"],
+                                   "disputed_fillers": disputed, "transcript_used": transcript,
+                                   "providers": transcription["transcription_metadata"].get("providers")},
+        "english_grammar_analysis": english, "mathematical_speech_analysis": math,
+        "hindi_english_analysis": mix, "semantic_analysis": meaning, "thought_map": thoughts,
+        "behavioural_observations": seen,
+        "feature_vector": found.get("feature_vector", {}),
+        "conditional_proportions": found.get("conditional_proportions", {}),
+        "bayesian_estimates": found.get("bayesian_estimates", {}),
+        "learner_support_indices": found.get("learner_support_indices", {}),
+        "evidence_coverage": found.get("evidence_coverage", {}),
+        "support_profile": found.get("support_profile", {}),
+        "learning_progression": progress,
+        "communication_strengths": meaning.get("strengths", []),
+        "recommended_learning_opportunity": found.get("support_profile", {}).get("recommended_learning_opportunity"),
+        "unavailable_features": found.get("unavailable_features", []),
+        "limitations": limitations,
+        "processing_times": timer.times,
+        "module_errors": timer.errors,
+        "feedback": cards,
+        "llm": {"provider": chosen["provider"] if chosen else None, "runs": runs},
+        "guard_log": guard_log,
+        "tokens": [{k: t[k] for k in ("i", "text", "lang", "pos", "uncertain", "start_ms", "end_ms")} for t in tokens],
+    }

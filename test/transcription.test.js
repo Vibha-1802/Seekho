@@ -124,3 +124,21 @@ test('server: stream relay, REST call, key handling and origin check', async (t)
   assert.equal((await send({ Origin: 'https://elsewhere.example' })).status, 403);
   assert.deepEqual(await (await fetch(`${base}/health`)).json(), { sarvam: true, whisper: false });
 });
+
+test('quick mode shows the live words at once and uploads the audio behind them', async () => {
+  class Live extends TranscriptionProvider {
+    constructor(o) { super('sarvam', o); }
+    start() {}
+    sendAudio() {}
+    async stop() { return [{ text: 'I am Vibha', final: true }]; }
+  }
+  let release;
+  const reconcile = () => new Promise((resolve) => { release = resolve; });
+  const session = createSession({ providers: { sarvam: Live }, reconcile, quick: true });
+  session.start();
+  session.sendAudio(second());
+  const [shown] = await session.stop(); // returns before the upload finishes
+  assert.equal(shown.fullText, 'I am Vibha');
+  release({ status: 'ok', recording_id: 'r1', transcription_metadata: {} });
+  assert.equal((await shown.upload).recording_id, 'r1');
+});

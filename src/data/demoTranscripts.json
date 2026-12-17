@@ -1,0 +1,8 @@
+[
+  {"id": "confident-1", "label": "Confident learner, attempt 1", "learner": "asha", "attempt": 1,
+   "text": "Hello, my name is Asha. I am from Jaipur. Last year I finish my graduation in commerce. Um, so, uh, I like, um, reading and, uh, cooking for my family. I want to work in a bank."},
+  {"id": "confident-2", "label": "Confident learner, attempt 2", "learner": "asha", "attempt": 2,
+   "text": "Hello, my name is Asha. I am from Jaipur. Last year I finished my graduation in commerce. I like reading and cooking for my family. I want to work in a bank."},
+  {"id": "beginner-1", "label": "Nervous beginner", "learner": "priya", "attempt": 1,
+   "text": "Mera naam Priya hai. Main Jaipur se hoon. My father... woh shop mein kaam karta hai. I want... mujhe English seekhni hai."}
+]

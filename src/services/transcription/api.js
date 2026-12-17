@@ -20,3 +20,20 @@ export async function postAudio(provider, wav) {
   }
   return response.json();
 }
+
+// Random per tab, so cached results are never shared between people.
+export const sessionId = globalThis.crypto?.randomUUID?.() ?? `s-${Date.now()}`;
+
+export async function postReconcile(wav) {
+  const response = await fetch('/reconcile', {
+    method: 'POST',
+    headers: { 'Content-Type': 'audio/wav', 'X-Session-Id': sessionId },
+    body: wav,
+    signal: AbortSignal.timeout(150_000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+export const forgetRecording = () =>
+  fetch('/reconcile', { method: 'DELETE', headers: { 'X-Session-Id': sessionId } }).catch(() => {});

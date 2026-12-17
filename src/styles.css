@@ -202,3 +202,25 @@ button.big { min-height: 3.5rem; font-size: 1.25rem; border-radius: 2rem; }
   .transcripts .words { min-height: 24rem; max-height: 70vh; }
   .transcripts.compare { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Unclear words and the gentle check */
+.unclear { text-decoration: underline dotted var(--primary); text-underline-offset: 0.3em; }
+.question-card { margin: 0; padding: 0.875rem 1rem; border: 0; border-radius: 1.25rem; background: var(--primary-soft); }
+.question-card .actions { margin-top: 0.5rem; }
+.question-card button[aria-pressed='true'] { background: var(--primary); color: #fff; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Feedback cards */
+.fb-card { padding: 0.875rem 1rem; border-radius: 1.25rem; background: #fff; }
+.fb-card h2 { margin: 0 0 0.25rem; font-size: 1.05rem; }
+.fb-card p { margin: 0.25rem 0; }
+.fb-try { background: #dff3e6; }
+
+/* Developer dashboard */
+.dash-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.dash-tabs button[aria-selected='true'] { background: var(--primary); color: #fff; }
+.dash-scroll { overflow-x: auto; }
+.dash table { border-collapse: collapse; font-size: 0.8rem; }
+.dash th, .dash td { border: 1px solid #ddd6ee; padding: 0.25rem 0.5rem; text-align: left; vertical-align: top; max-width: 18rem; overflow-wrap: anywhere; }
+.dash pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.75rem; }
+.demo-row { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: center; }
