@@ -12,6 +12,7 @@ import time
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
@@ -107,6 +108,8 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
         limit = time.time() - config("thresholds")["session_ttl_minutes"] * 60
         for rid in [r for r, v in records.items() if v["at"] < limit]:
             del records[rid]
+        for sid in [s for s in ready if s not in records and ready[s].is_set()]:
+            del ready[sid]
 
     def guard_origin(request):
         if not same_origin(request.headers):
@@ -200,9 +203,27 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
             record = {"transcription": text_transcription(text, "live-words"), "wav": None,
                       "attempt_id": f"{learner}-{uuid.uuid4().hex[:12]}"}
         else:
-            record = records.get(body.get("recording_id"))
+            rid = body.get("recording_id") or ""
+            if rid.startswith("stream-") and rid not in records and rid in ready:
+                try:  # the stream may still be closing
+                    await asyncio.wait_for(ready[rid].wait(), 8)
+                except asyncio.TimeoutError:
+                    pass
+            record = records.get(rid)
             if not record or record["session"] != clean_id(request.headers.get("x-session-id")):
                 raise HTTPException(404, "This recording is no longer here. Please record again.")
+            prepared = record.get("prepared")
+            same = (prepared and not body.get("answers") and record.get("learner") == learner
+                    and (body.get("confirmed_transcript") or record["server_text"]).strip() == record["server_text"]
+                    and (body.get("provider") or "auto") == record["options"]["provider"])
+            if same:
+                try:
+                    result = await asyncio.shield(prepared)
+                    return AnalysisResponse(**result).model_dump()
+                except Exception:
+                    pass  # analyse again below
+            elif prepared and not prepared.done():
+                prepared.cancel()  # her words differ from what the server heard; the newer analysis wins
         task = record.pop("verbatim_task", None)
         if task:
             try:
@@ -412,12 +433,59 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
             del records[rid]
         return Response(status_code=204)
 
+    ready = {}  # stream id -> asyncio.Event, set once the stream's record exists
+
+    async def prepare(sid, options):
+        """Runs in the background as soon as she stops: timings pass, filler pass, then the full analysis.
+        "Get my feedback" then only waits for whatever is still left."""
+        record = records[sid]
+        try:
+            result = await transcribe_recording(record["wav"], {"sarvam": quick, "whisper": None}, max_retries=0,
+                                                cache=cache, session=record["session"],
+                                                config=json.dumps(["stream", language]))
+            if result.get("status") == "ok":
+                record["transcription"] = result
+            if env.get("FILLER_PASS", "1") != "0":
+                try:
+                    record["verbatim"] = await asyncio.wait_for(verbatim_fillers(record["wav"]), 15)
+                except Exception as problem:
+                    record["verbatim_reason"] = f"verbatim pass failed: {str(problem)[:80]}"
+            started = time.perf_counter()
+            out = await analyse(record, store, options["learner"], providers, confirmed=record["server_text"],
+                                choice=options["provider"], character=options["character"], tone=options["tone"],
+                                session=record["session"])
+            print(f"Feedback ready in the background {round(time.perf_counter() - started, 1)} s after the stream ended")
+            return out
+        except Exception as problem:
+            print(f"Background feedback failed: {problem}")
+            raise
+
+    def finish_stream(sid, pcm, segments, options):
+        """The recording as the server heard it, kept in memory like an uploaded one."""
+        text = " ".join(segments[k] for k in sorted(segments)).strip()
+        if not pcm or not text:
+            return
+        records[sid] = {"transcription": text_transcription(text, sid), "wav": audio.to_wav(np.frombuffer(bytes(pcm), dtype="<i2")),
+                        "session": options["session"], "at": time.time(), "server_text": text,
+                        "learner": options["learner"], "options": options}
+        if not cross_check:
+            records[sid]["prepared"] = asyncio.create_task(prepare(sid, options))
+        ready.setdefault(sid, asyncio.Event()).set()
+
     @app.websocket("/stream")
     async def stream(browser: WebSocket):
-        """Browser sends binary PCM16 and {"event":"end"}. Sarvam's messages go back unchanged."""
+        """Browser sends binary PCM16 and {"event":"end"}. Sarvam's messages go back unchanged.
+        The server also keeps the audio and the final words, so feedback can start the moment she stops."""
         if not same_origin(browser.headers) or len(streams) >= MAX_STREAMS:
             return await browser.close(1008)
         await browser.accept()
+        q = browser.query_params
+        sid = f"stream-{uuid.uuid4().hex}"
+        options = {"session": clean_id(q.get("session")), "learner": clean_id(q.get("learner") or q.get("session")),
+                   "character": clean_id(q.get("character") or "") or None, "tone": clean_id(q.get("tone") or "") or None,
+                   "provider": q.get("provider") or "auto"}
+        pcm, segments, finals = bytearray(), {}, set()
+        ready[sid] = asyncio.Event()
 
         async def fail(message):
             try:
@@ -447,6 +515,7 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
                             received += len(message["bytes"])
                             if received > MAX_STREAM_BYTES:
                                 return await fail("Too much audio")
+                            pcm.extend(message["bytes"])
                             await send_audio(message["bytes"])
                         elif '"end"' in (message.get("text") or ""):
                             for _ in range(10):  # silence closes the last sentence
@@ -455,11 +524,27 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
                             await upstream.send(json.dumps({"event": "end"}))
 
                 async def down():
+                    await browser.send_text(json.dumps({"event": "didi.stream", "stream_id": sid}))
                     try:
                         async for message in upstream:
-                            await browser.send_text(message if isinstance(message, str) else message.decode())
+                            text = message if isinstance(message, str) else message.decode()
+                            try:
+                                event = json.loads(text)
+                                if event.get("event") in ("transcript.final", "transcript.partial") and event.get("text") is not None:
+                                    i = event.get("utterance_idx", len(segments))
+                                    if event["event"] == "transcript.final" or i not in finals:
+                                        segments[i] = event["text"]
+                                    if event["event"] == "transcript.final":
+                                        finals.add(i)
+                                elif event.get("event") == "session.end":
+                                    finish_stream(sid, pcm, segments, options)
+                            except (ValueError, AttributeError):
+                                pass
+                            await browser.send_text(text)
                     except websockets.ConnectionClosed:
                         pass
+                    if sid not in records:
+                        finish_stream(sid, pcm, segments, options)
                     if upstream.close_code not in (None, 1000, 1005):
                         return await fail(f"Sarvam closed the stream ({upstream.close_code})")
                     await browser.close()
@@ -468,6 +553,8 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
                 done, pending = await asyncio.wait(tasks, timeout=60, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
                     task.cancel()
+                if sid not in records:  # she closed first: keep what was heard anyway
+                    finish_stream(sid, pcm, segments, options)
                 if not done:
                     await fail("Stream time limit reached")
         except (WebSocketDisconnect, RuntimeError):

@@ -1,7 +1,7 @@
 // Calls for feedback, events and deletion. Each browser gets a random learner id.
 import { sessionId } from './transcription/api.js';
 
-function learnerId() {
+export function learnerId() {
   const fresh = () => globalThis.crypto?.randomUUID?.() ?? `l-${Date.now()}`;
   try {
     const saved = localStorage.getItem('didi-learner') ?? fresh();

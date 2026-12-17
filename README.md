@@ -392,6 +392,12 @@ Sources: [Sarvam chat API](https://docs.sarvam.ai/api-reference/chat/chat-comple
 
 ## Reconciliation method
 
+**Feedback starts before she asks.** The server keeps the audio and the final words from the live stream.
+The moment the stream ends it runs, in the background, the quick timing pass, the filler pass and the full
+analysis, so no audio is uploaded after Done. "Get my feedback" only waits for what is still running (the
+language model call is the longest part). If her shown words differ from what the server heard, it analyses
+again with her words. If the server lost the stream copy, the browser uploads the audio instead.
+
 This runs only with `CROSS_CHECK=1`. By default the app shows the live Sarvam words
 straight away and feedback starts in the background, so the cards are usually
 ready when she presses "Get my feedback".

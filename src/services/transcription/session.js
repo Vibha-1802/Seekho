@@ -16,6 +16,7 @@ export function createSession({
   post = postAudio,
   reconcile = null, // compares both engines on the whole recording after Done
   quick = false, // show the live words at once and send the audio in the background
+  streamQuery = {}, // who is recording, so the server can start feedback as soon as the stream ends
   onUpdate = () => {},
   log = () => {},
 } = {}) {
@@ -28,7 +29,7 @@ export function createSession({
 
   function add(name) {
     const entry = { name, segments: [] };
-    entry.provider = new providers[name]({ log, onError: () => fallBack(name) });
+    entry.provider = new providers[name]({ log, onError: () => fallBack(name), query: streamQuery });
     const update = (segments) => {
       entry.segments = segments;
       publish();
@@ -125,13 +126,18 @@ export function createSession({
       if (reconcile && quick && heard) {
         // No waiting: the words she saw are the transcript. The audio goes to the server
         // for pauses and timings while she reads them.
-        const upload = reconcile(pcmToWav(joinPcm(chunks))).then((result) => {
+        const send = () => reconcile(pcmToWav(joinPcm(chunks))).then((result) => {
           log(`audio saved in ${result.transcription_metadata?.totalProcessingMs}ms (${result.status})`);
           return result.status === 'ok' || result.status === 'silent' ? result : null;
         }).catch((error) => {
           log(`audio upload failed: ${error.message}`);
           return null;
         });
+        // The server already has the audio from the live stream and started feedback when it ended,
+        // so nothing is uploaded. If that copy is missing, the upload is the fallback.
+        const streamId = heard.provider.streamId;
+        if (streamId) log(`feedback started on the server with the stream (${streamId.slice(0, 15)}…)`);
+        const upload = streamId ? Promise.resolve({ status: 'ok', recording_id: streamId, fallback: send }) : send();
         return [{ ...build(heard), upload }];
       }
 

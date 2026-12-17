@@ -3,11 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useCoach } from '../context/CoachContext.jsx';
 import { createRecorder, microphoneSupported } from '../services/audio/recorder.js';
 import { SAMPLE_RATE } from '../services/audio/wav.js';
-import { forgetRecording, getAvailability, postReconcile } from '../services/transcription/api.js';
+import { forgetRecording, getAvailability, postReconcile, sessionId } from '../services/transcription/api.js';
 import { createSession } from '../services/transcription/session.js';
 import { debugEnabled, getMode, saveMode } from '../services/transcription/settings.js';
 import { stopSpeaking } from '../utils/speak.js';
-import { analyseAttempt, deleteAttempt } from '../services/analysis.js';
+import { analyseAttempt, deleteAttempt, learnerId } from '../services/analysis.js';
 import demos from '../data/demoTranscripts.json';
 import Dashboard from './Dashboard.jsx';
 import FeedbackCards from './FeedbackCards.jsx';
@@ -95,12 +95,16 @@ export default function SpeakFlow({ onBack, onBusy }) {
     const words = results[0];
     if (words?.upload && words.fullText) {
       // Start the coach now, so the cards are ready (or nearly) when she asks.
+      const ask = (saved) => analyseAttempt(saved
+        ? { recording_id: saved.recording_id, confirmed_transcript: words.fullText, provider, ...who }
+        : { transcript: words.fullText, provider, ...who })
+        .then((result) => ({ result, demo: saved ? false : 'words' }));
       const promise = words.upload
         .then((saved) => { if (saved) setTranscripts((all) => all.map((t, i) => (i ? t : { ...t, saved }))); return saved; })
-        .then((saved) => analyseAttempt(saved
-          ? { recording_id: saved.recording_id, confirmed_transcript: words.fullText, provider, ...who }
-          : { transcript: words.fullText, provider, ...who })
-          .then((result) => ({ result, demo: saved ? false : 'words' })))
+        // Feedback from the stream copy; if the server lost it, upload the audio and ask again.
+        .then((saved) => ask(saved).catch((error) => (saved?.fallback
+          ? saved.fallback().then((uploaded) => { log(`stream copy missing (${error.message}), uploaded instead`); return ask(uploaded); })
+          : Promise.reject(error))))
         .catch((error) => {
           log(`feedback: ${error.message}`);
           return { error };
@@ -135,6 +139,7 @@ export default function SpeakFlow({ onBack, onBusy }) {
         reconcile: postReconcile,
         available: keys.offline ? { sarvam: true, whisper: false } : keys,
         quick: !keys.cross_check,
+        streamQuery: { session: sessionId, learner: learnerId(), character: character.id, tone: selectedTone, provider },
         onUpdate: (next) => run.current.id === id && setStreams(next),
         log: (line) => run.current.id === id && log(line),
       });

@@ -1,13 +1,17 @@
 // Primary provider: Sarvam realtime streaming through our server.
 import TranscriptionProvider from './TranscriptionProvider.js';
 
-const defaultSocket = () =>
-  new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/stream`);
+// The query tells the server who is recording, so it can start feedback the moment she stops.
+const defaultSocket = (query = {}) => {
+  const params = new URLSearchParams(Object.entries(query).filter(([, v]) => v));
+  return new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/stream${params.size ? `?${params}` : ''}`);
+};
 
 export default class SarvamProvider extends TranscriptionProvider {
   constructor(options = {}) {
     super('sarvam', options);
-    this.openSocket = options.openSocket ?? defaultSocket;
+    this.openSocket = options.openSocket ?? (() => defaultSocket(options.query));
+    this.streamId = null;
     this.segments = []; // indexed by Sarvam's utterance number
     this.queue = [];
     this.ended = false;
@@ -42,7 +46,9 @@ export default class SarvamProvider extends TranscriptionProvider {
 
   handle(message) {
     const { event, utterance_idx: index, text } = message;
-    if (event === 'session.begin') {
+    if (event === 'didi.stream') {
+      this.streamId = message.stream_id;
+    } else if (event === 'session.begin') {
       clearTimeout(this.connectTimer);
       this.log(`sarvam session open after ${Date.now() - this.startedAt}ms`);
     } else if (event === 'transcript.partial' || event === 'transcript.final') {

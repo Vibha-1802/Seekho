@@ -182,14 +182,43 @@ def test_stream_relay():
 
     threading.Thread(target=serve, daemon=True).start()
     ready.wait(5)
-    app = create_app(env={"SARVAM_API_KEY": "k"}, sarvam_ws=f"ws://127.0.0.1:{port[0]}", store=Store(":memory:"), llm={})
-    with TestClient(app).websocket_connect("/stream") as ws:
+    class Reply:
+        status_code, text = 200, ""
+
+        def json(self):
+            return {"transcript": "hello", "words": []}
+
+    class Http:
+        async def post(self, url, **kw):
+            return Reply()
+
+    llm = FakeLLM({"upgraded_answer": "Hello."})
+    app = create_app(env={"SARVAM_API_KEY": "k", "WHISPER_OFF": "1", "FILLER_PASS": "0"}, client=Http(),
+                     sarvam_ws=f"ws://127.0.0.1:{port[0]}", store=Store(":memory:"), llm={"f": llm})
+    with TestClient(app) as api:
+        stream_and_ask(api, stop, seen, llm)
+
+
+def stream_and_ask(api, stop, seen, llm):
+    with api.websocket_connect("/stream?session=s1&learner=l1&character=didi&tone=gentle") as ws:
+        sid = ws.receive_json()["stream_id"]  # the server keeps this recording
         assert ws.receive_json()["event"] == "session.begin"
-        ws.send_bytes(bytes(3200))
+        ws.send_bytes(wav()[44:])
         ws.send_text('{"event":"end"}')
         assert ws.receive_json()["text"] == "hello"
     stop["loop"].call_soon_threadsafe(stop["event"].set)
     assert seen == ["k"]
+    # Feedback was started when the stream ended: asking for it does not call the model again.
+    me = {"x-session-id": "s1", "x-learner-id": "l1"}
+    out = api.post("/api/analyse", json={"recording_id": sid, "confirmed_transcript": "hello"}, headers=me)
+    assert out.status_code == 200 and out.json()["feedback"]["upgraded"] == "Hello."
+    assert len(llm.calls) == 1
+    saved = api.get(f"/api/attempts/{out.json()['attempt_id']}", headers=me).json()
+    assert saved["character"] == "didi" and saved["confirmed_transcript"] == "hello"
+    # Different words from what the server heard: analysed again, same attempt.
+    again = api.post("/api/analyse", json={"recording_id": sid, "confirmed_transcript": "hello there"}, headers=me).json()
+    assert len(llm.calls) == 2 and again["attempt_id"] == out.json()["attempt_id"]
+    assert api.post("/api/analyse", json={"recording_id": sid}, headers={"x-session-id": "other"}).status_code == 404
 
 
 def test_feedback_from_live_words_when_cross_check_failed():
