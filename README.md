@@ -295,14 +295,19 @@ table. `rank = 3 × affects_communication + min(count, 3) + seen_before`.
 
 | Game | Chosen when |
 | --- | --- |
-| Pause Architect | a pause of 2 s or more inside a sentence |
+| Pause Architect | a pause of 2 s or more inside a full English sentence (3+ real words). The bridge shows that sentence and the next; logs go at the end of each sentence or idea, never inside one |
 | Thinking Café | 3 or more fillers (transcript, words the LLM marked as fillers in context, or the verbatim pass) |
 | Listening Camera | articulation rate ≥ 220 wpm (**untested threshold**) and an unfinished or restarted sentence |
-| Language Backpack | ideas said in Hindi that have an English meaning |
+| Language Backpack | a Hindi phrase of 2+ real Hindi words whose English is one clear sentence (3+ words) |
 | Time Post Office | tense patterns |
 | Family Group Chat | subject-verb agreement patterns |
 | Lost and Found Desk | article or preposition patterns |
 | Movie Director | sentence-structure or incomplete-sentence patterns, or unfinished sentences |
+
+**Answers that cannot be followed get no game.** If the language model says the answer did not communicate or
+was off-topic, or the answer has fewer than 4 words, or no sentence with 3 real English words (mostly one- or
+two-word fragments), she sees a gentle "Let's try that once more" popup with starters, instead of a game.
+"Record again" removes that attempt so it never becomes her first try; "See my feedback anyway" keeps it.
 
 Level is beginner (Hindi hints shown) unless `independent_practice_readiness` is known and at least 0.6.
 

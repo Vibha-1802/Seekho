@@ -49,6 +49,34 @@ def latin(text):
 
 # ---------------------------------------------------------------- selection
 
+def real_sentences(tokens, sentences):
+    """Sentences with at least 3 real English words (letters, not numbers or sounds)."""
+    out = []
+    for s in sentences:
+        words = [t for t in tokens[s["start"]:s["end"] + 1] if not t["filler"]]
+        english = [t for t in words if t["script"] == "latin" and re.search(r"[a-z]", t["key"])]
+        if len(english) >= 3 and len(english) >= 0.6 * len(words):
+            out.append(s)
+    return out
+
+
+def understandable(tokens, sentences, meaning):
+    """Whether the answer can be worked with. If not, she is asked to try again instead of being sent to a game."""
+    judged = {k: ((meaning or {}).get(k) or {}).get("value") for k in ("communication_success", "relevance")}
+    if judged["communication_success"] == "no" or judged["relevance"] == "no":
+        return {"understood": False, "reason": "the language model could not follow the answer", "evidence": judged}
+    words = [t for t in tokens if not t["filler"]]
+    real = real_sentences(tokens, sentences) if sentences else []
+    fragments = [s for s in sentences if sum(not t["filler"] for t in tokens[s["start"]:s["end"] + 1]) <= 2]
+    content = [t for t in words if t["script"] == "latin" and len(t["key"]) > 2 and re.search(r"[a-z]", t["key"])]
+    if len(words) < 4:
+        return {"understood": False, "reason": f"only {len(words)} word(s)", "evidence": judged}
+    if sentences and not real and (len(fragments) >= len(sentences) / 2 or len(content) < 6):
+        return {"understood": False, "reason": f"no full sentence: {len(fragments)} of {len(sentences)} were one or two words",
+                "evidence": judged}
+    return {"understood": True, "reason": "", "evidence": judged}
+
+
 def level_for(indices, settings):
     """Beginner unless independent_practice_readiness is known and high."""
     ready = (indices or {}).get("independent_practice_readiness")
@@ -59,11 +87,12 @@ def sentence_text(tokens, start, end, keep_fillers=False):
     return " ".join(t["text"] for t in tokens[start:end + 1] if keep_fillers or not t["filler"])
 
 
-def rest_points(words):
-    """Indexes after which a pause sits between ideas: before joiners, after punctuation, and the end."""
-    points = {len(words) - 1}
+def rest_points(words, ends=None):
+    """Where a pause sits between ideas: the end of every sentence, and before a joiner (and, because…)
+    that starts a new idea. Never inside an idea."""
+    points = set(ends or []) | {len(words) - 1}
     for i, w in enumerate(words[:-1]):
-        if w["text"][-1:] in ",.;!?" or describe(words[i + 1]["text"])["key"] in JOINERS:
+        if w["text"][-1:] in ".!?" or (describe(words[i + 1]["text"])["key"] in JOINERS and i - max([-1, *[p for p in points if p < i]]) >= 3):
             points.add(i)
     return sorted(points)
 
@@ -80,20 +109,30 @@ def find(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, 
     # Pause Architect: long pauses inside a sentence.
     long_inside = [p for p in math.get("pauses", []) if p.get("placement") == "within_sentence"
                    and p["duration"] >= settings["long_pause_s"] and p.get("previous_i") is not None]
-    if long_inside:
+    real = real_sentences(tokens, sentences)
+    if long_inside and real:
+        # Her stretch of speech with the longest mid-sentence pause, plus the next real sentence, so the bridge
+        # shows two ideas: pausing between them is natural; pausing inside one splits it.
         p = max(long_inside, key=lambda x: x["duration"])
-        s = next((s for s in sentences if s["start"] <= p["previous_i"] <= s["end"]), None)
-        if s:
-            words = [{"text": t["text"], "i": t["i"]} for t in tokens[s["start"]:s["end"] + 1] if not t["filler"]]
-            gaps = {q["previous_i"]: q["duration"] for q in long_inside if s["start"] <= q["previous_i"] <= s["end"]}
-            for w in words:
-                w["gap_after_s"] = gaps.get(w["i"])
-            if any(t["uncertain"] for t in tokens[s["start"]:s["end"] + 1]):
+        at = next((n for n, s in enumerate(real) if s["start"] <= p["previous_i"] <= s["end"]), None)
+        if at is None:
+            skipped.append({"game": "pause_architect", "reason": "the long pause is not inside a full English sentence"})
+        else:
+            chosen = real[at:at + 2]
+            words, ends = [], []
+            for s in chosen:
+                part = [t for t in tokens[s["start"]:s["end"] + 1] if not t["filler"]]
+                words += [{"text": t["text"].strip(), "i": t["i"]} for t in part]
+                ends.append(len(words) - 1)
+            gaps = {q["previous_i"]: q["duration"] for q in long_inside}
+            for n, w in enumerate(words):
+                w["gap_after_s"] = gaps.get(w["i"]) if n not in ends else None
+            if any(t["uncertain"] for s in chosen for t in tokens[s["start"]:s["end"] + 1]):
                 skipped.append({"game": "pause_architect", "reason": "the sentence has words the engines were unsure of"})
-            elif len(words) >= 3:
+            else:
                 add("pause_architect", len(long_inside), games["pause_architect"]["affects_communication"],
                     f"{len(long_inside)} pause(s) of {settings['long_pause_s']} s or more inside a sentence "
-                    f"(longest {p['duration']} s)", {"words": words, "rest_after": rest_points(words)})
+                    f"(longest {p['duration']} s)", {"words": words, "rest_after": rest_points(words, ends)})
 
     # Thinking Café: fillers, counted from the shown transcript and the background verbatim pass.
     fillers = [t for t in tokens if t["filler"] and not t["uncertain"]]
@@ -122,12 +161,18 @@ def find(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, 
 
     # Language Backpack: real Hindi words (not hesitation sounds) with her idea in English.
     def real_hindi(text):
-        return any(DEVANAGARI.search(w) and not describe(w)["filler"] for w in tokenize(text))
+        """At least two real Hindi words: one stray word is not a phrase to pack."""
+        return sum(bool(DEVANAGARI.search(w)) and not describe(w)["filler"] for w in tokenize(text)) >= 2
+
+    def one_idea(english):
+        """One clear English idea: a single sentence of at least three words."""
+        parts = [s for s in re.split(r"(?<=[.!?])\s+", (english or "").strip()) if s]
+        return len(parts) == 1 and len(keys(english)) >= 3
 
     items = [{"hindi": t["original"], "english": t["meaning"], "topic": t["topic"]} for t in thoughts
              if t.get("language") != "english" and real_hindi(t["original"]) and latin(t["meaning"])
-             and sayable(t["meaning"])]
-    if (bridge and latin(bridge["english"]) and real_hindi(bridge["hindi"]) and sayable(bridge["english"])
+             and sayable(t["meaning"]) and one_idea(t["meaning"])]
+    if (bridge and latin(bridge["english"]) and real_hindi(bridge["hindi"]) and sayable(bridge["english"]) and one_idea(bridge["english"])
             and not any(i["hindi"] == bridge["hindi"] for i in items)):
         items.insert(0, {"hindi": bridge["hindi"], "english": bridge["english"], "topic": "other"})
     if items:
@@ -177,12 +222,16 @@ def rank(found, seen_games):
 
 
 def select(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, indices, seen_games, has_audio,
-           settings=None):
+           settings=None, meaning=None):
     settings = settings or config("games")
+    check = understandable(tokens, sentences, meaning)
+    if not check["understood"]:
+        return {"level": level_for(indices, settings), "ranked": [], "all": [], "answer_check": check,
+                "skipped": [{"game": "all", "reason": f"answer not clear enough for a game: {check['reason']}"}]}
     found, skipped = find(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, settings, has_audio)
     ranked = rank(found, seen_games)
     return {"level": level_for(indices, settings), "ranked": ranked[:settings["max_games"]], "all": ranked,
-            "skipped": skipped}
+            "skipped": skipped, "answer_check": check}
 
 
 def said_well(row, current, transcript, has_audio):
@@ -331,8 +380,8 @@ def template(game, source, level, transcript):
         sentence = " ".join(w["text"] for w in words)
         notice = {"words": words}
         rounds.append({"kind": "platforms", "words": [w["text"] for w in words], "rest_after": source["rest_after"],
-                       "prompt_en": "Place resting platforms where one idea ends.",
-                       "prompt_hi": "जहाँ एक विचार खत्म होता है, वहाँ आराम का प्लेटफ़ॉर्म रखें।",
+                       "prompt_en": "Put a resting log at the end of each sentence or idea. That is where a pause sounds natural. Where you paused inside an idea, the bridge needs no log.",
+                       "prompt_hi": "हर वाक्य या विचार के अंत में आराम का लट्ठा रखें।",
                        "reason_en": "Pausing between ideas sounds calm and clear. A pause in the middle of an idea can split it.",
                        "reason_hi": "विचारों के बीच रुकना शांत और साफ़ लगता है। विचार के बीच में रुकने से वह टूट सकता है।",
                        "target": sentence, "focus": sentence, "check": "pause",

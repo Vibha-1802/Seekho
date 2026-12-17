@@ -42,15 +42,47 @@ def test_uncertain_evidence_is_skipped():
     assert "time_post_office" not in found and skipped[0]["game"] == "time_post_office"
 
 
-def test_pause_architect_needs_a_long_pause_inside_a_sentence():
-    tokens = [{"i": i, "text": w, "filler": False, "uncertain": False} for i, w in enumerate("I am studying computer science".split())]
+def toks(text):
+    from backend.text import describe, tokenize
+    return [{"i": i, "text": w, "filler": describe(w)["filler"], "uncertain": False, "script": describe(w)["script"],
+             "key": describe(w)["key"]} for i, w in enumerate(tokenize(text))]
+
+
+def test_pause_architect_rests_at_the_end_of_each_sentence():
+    tokens = toks("I am studying computer science. I live in Gujarat.")
+    sentences = [{"start": 0, "end": 4}, {"start": 5, "end": 8}]
     math = {"pauses": [{"previous_i": 2, "duration": 4.0, "placement": "within_sentence"}]}
-    found, _ = games.find(math, tokens, [{"start": 0, "end": 4}], [], [], [], None, None, games.config("games"), True)
-    words = found["pause_architect"]["source"]["words"]
-    assert words[2]["gap_after_s"] == 4.0 and found["pause_architect"]["source"]["rest_after"] == [4]
+    found, _ = games.find(math, tokens, sentences, [], [], [], None, None, games.config("games"), True)
+    source = found["pause_architect"]["source"]
+    assert [w["text"] for w in source["words"]][-1] == "Gujarat."
+    assert source["words"][2]["gap_after_s"] == 4.0  # her pause inside the first idea is shown
+    assert source["rest_after"] == [4, 8]  # natural rests: after "science." and after "Gujarat."
     short = {"pauses": [{"previous_i": 2, "duration": 0.8, "placement": "within_sentence"}]}
-    assert "pause_architect" not in games.find(short, tokens, [{"start": 0, "end": 4}], [], [], [], None, None,
-                                                games.config("games"), True)[0]
+    assert "pause_architect" not in games.find(short, tokens, sentences, [], [], [], None, None, games.config("games"), True)[0]
+
+
+def test_nonsense_answers_get_try_again_not_a_game():
+    tokens = toks("देता। Hi. Don't. 9. What? तो")
+    sentences = [{"start": i, "end": i} for i in range(len(tokens))]
+    check = games.understandable(tokens, sentences, {})
+    assert not check["understood"]
+    picked = games.select({"pauses": [{"previous_i": 1, "duration": 3.0, "placement": "within_sentence"}]}, tokens,
+                          sentences, [], [], [{"topic": "other", "original": "देता तो", "meaning": "I am giving something.",
+                                               "language": "hindi"}], None, None, {}, set(), True)
+    assert picked["ranked"] == [] and not picked["answer_check"]["understood"]
+    assert not games.understandable(toks("I am from Jaipur and I like books"), [{"start": 0, "end": 7}],
+                                    {"relevance": {"value": "no"}})["understood"]
+    assert games.understandable(toks("I am from Jaipur. I like books."), [{"start": 0, "end": 3}, {"start": 4, "end": 6}],
+                                {})["understood"]
+
+
+def test_backpack_needs_a_real_hindi_phrase_and_one_clear_idea():
+    s = games.config("games")
+    thoughts = [{"topic": "other", "original": "देता। Hi. Don't. 9. What? तो",
+                 "meaning": "I am giving something. Hello. Do not. Nine. What? So.", "language": "hindi"},
+                {"topic": "interests", "original": "मुझे खाना बनाना पसंद है", "meaning": "I like cooking.", "language": "hindi"}]
+    found, _ = games.find({"pauses": []}, [], [], [], [], thoughts, None, None, s, False)
+    assert [i["english"] for i in found["language_backpack"]["source"]["items"]] == ["I like cooking."]
 
 
 def test_listening_camera_needs_fast_speech_and_another_sign():

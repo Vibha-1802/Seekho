@@ -195,7 +195,8 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
     seen_games = set(history[-1].get("game_findings", [])) if history else set()
     selection = timer.run("games", lambda: games.select(
         math, tokens, sentences, events, english["patterns"], thoughts, cards.get("bridge"), verbatim,
-        current["indices"], seen_games, has_audio), {"level": "beginner", "ranked": [], "all": [], "skipped": []})
+        current["indices"], seen_games, has_audio, meaning=meaning),
+        {"level": "beginner", "ranked": [], "all": [], "skipped": [], "answer_check": {"understood": True, "reason": ""}})
     current["game_findings"] = [f["game"] for f in selection["all"]]
     store.save_attempt(attempt_id, learner, exercise, current, created=current["created"])
     invite, plan_log = timer.run("game_plan", lambda: games.after_attempt(
@@ -243,6 +244,7 @@ async def analyse(record, store, learner, providers, *, answers=None, confirmed=
         "tokens": [{k: t[k] for k in ("i", "text", "lang", "pos", "uncertain", "start_ms", "end_ms")} for t in tokens],
         "progress_comparison": {**(progress_result or {}), "then_vs_now": then_now},
         "practice_selection": {"chosen": (chosen_practice or {}).get("kind"), **practice_debug},
+        "answer_check": selection.get("answer_check") or {"understood": True, "reason": ""},
         "games": {"invitation": invite, "level": selection["level"], "selected": selection["ranked"],
                   "all": selection["all"], "skipped": selection["skipped"], "plan": plan_log},
     }

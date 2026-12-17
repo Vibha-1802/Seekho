@@ -400,3 +400,11 @@ button.big { min-height: 3.5rem; font-size: 1.25rem; border-radius: 2rem; }
 .game-movie_director .game-steps li[aria-current="step"], .game-listening_camera .game-steps li[aria-current="step"] { color: #241a3d; background: var(--g-accent); }
 .game-movie_director .game-main, .game-listening_camera .game-main { color: #241a3d; }
 .game-movie_director .game-reason, .game-movie_director .game-target, .game-listening_camera .game-reason, .game-listening_camera .game-target { color: var(--g-ink); }
+.bridge-done { gap: 0.25rem; align-items: center; }
+.bridge-done .bridge-plank { padding: 0.5rem 0.75rem; }
+.bridge-log { font-size: 1.5rem; margin: 0 0.25rem; }
+.bridge-spot.was-gap { font-size: 0.75rem; border-color: #2f6f8f; }
+.answer-check { position: fixed; inset: 0; background: rgba(36, 26, 61, 0.45); display: grid; place-items: center; padding: 1rem; z-index: 50; }
+.answer-check-box { background: #fff; border-radius: 1.25rem; padding: 1.25rem; max-width: 26rem; width: 100%; display: grid; gap: 0.75rem; }
+.answer-check-box h2 { margin: 0; }
+.answer-check-box p { margin: 0; }

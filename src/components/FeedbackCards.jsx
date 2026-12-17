@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCoach } from '../context/CoachContext.jsx';
 import data from '../data/characters.json';
-import { deleteEverything, fetchSpeech, loadGame, logEvent, setGameStatus } from '../services/analysis.js';
+import { deleteAttempt, deleteEverything, fetchSpeech, loadGame, logEvent, setGameStatus } from '../services/analysis.js';
 import {
   deleteAllRecordings, deleteRecording, getRecording, keepRecordings, saveRecording, setKeepRecordings,
 } from '../services/recordings.js';
@@ -96,6 +96,8 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
   const [keep, setKeep] = useState(keepRecordings);
   const [gaps, setGaps] = useState({});
   const [later, setLater] = useState(false);
+  // If the answer could not be followed, she is asked to try again instead of being given a game.
+  const [unclear, setUnclear] = useState(() => demo !== true && result.answer_check?.understood === false);
   const invite = result.games?.invitation;
   // One calm page: strength, progress and ONE game. Without a game (or if it cannot load), the cards come back.
   const calm = Boolean(invite) && gameState !== 'failed';
@@ -169,6 +171,19 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
 
   return (
     <section className="speak" aria-labelledby="feedback-title">
+      {unclear && (
+        <div className="answer-check" role="dialog" aria-modal="true" aria-labelledby="answer-check-title">
+          <div className="answer-check-box">
+            <h2 id="answer-check-title">{hindi ? 'चलिए एक बार और कोशिश करें' : "Let's try that once more"}</h2>
+            <p>{hindi ? 'मैं आपका जवाब ठीक से समझ नहीं पाई। क्या आप अपने बारे में कुछ पूरे वाक्यों में फिर से बताएँगी?'
+              : "I couldn't quite follow that answer. Could you tell me about yourself again, in a few full sentences?"}</p>
+            <p><strong>My name is … I am from … I like …</strong></p>
+            {/* An attempt that could not be followed is not kept, so it never becomes her "first try". */}
+            <button type="button" className="primary big" autoFocus onClick={async () => { await deleteAttempt(result.attempt_id).catch(() => {}); onAgain(); }}>{hindi ? 'फिर से रिकॉर्ड करें' : 'Record again'}</button>
+            <button type="button" className="secondary" onClick={() => setUnclear(false)}>{hindi ? 'फिर भी फ़ीडबैक देखें' : 'See my feedback anyway'}</button>
+          </div>
+        </div>
+      )}
       <Avatar character={character} expression="encouraging" className="avatar-large centred" />
       <h1 id="feedback-title">{hindi ? 'बहुत बढ़िया।' : 'Nicely done.'}</h1>
 

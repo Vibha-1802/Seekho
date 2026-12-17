@@ -35,3 +35,4 @@ class AnalysisResponse(BaseModel):
     progress_comparison: dict = {}
     practice_selection: dict = {}
     games: dict = {}
+    answer_check: dict = {}
