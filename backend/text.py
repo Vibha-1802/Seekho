@@ -20,7 +20,10 @@ LEXICON = {
 LEXICON = {unicodedata.normalize("NFC", k): v for k, v in LEXICON.items()}
 ENGLISH_IN_DEVANAGARI = {"i", "am", "is", "my", "name", "live", "in", "and", "like", "so", "actually", "books", "reading", "from"}
 SPELLINGS = {"mein": "me", "hoon": "hun", "hu": "hun", "nahin": "nahi", "nai": "nahi", "wo": "voh", "woh": "voh", "ye": "yeh"}
-FILLERS = {"um", "umm", "ummm", "uh", "uhh", "uhm", "erm", "er", "hmm", "hmmm", "mm", "ah", "aah"}
+FILLERS = {"um", "umm", "ummm", "uh", "uhh", "uhm", "erm", "er", "hmm", "hmmm", "mm", "ah", "aah", "hamm", "hm"}
+# Hesitation sounds Sarvam writes in Devanagari. "आ" is also a word ("come"), so these count as fillers
+# only when they stand alone, ending in punctuation (Sarvam writes "अं। आ।").
+DEVANAGARI_SOUNDS = {"आ", "आं", "एं", "ऊं", "अम्", "अम", "ओ", "ह्म"}
 
 
 def has_devanagari(text):
@@ -71,7 +74,8 @@ def describe(word):
     script = "devanagari" if has_devanagari(bare) else "latin"
     key = LEXICON.get(bare) or (transliterate(bare) if script == "devanagari" else bare.replace("’", "'"))
     key = SPELLINGS.get(key, key)
-    filler = key in FILLERS
+    filler = key in FILLERS or (script == "devanagari" and bare in DEVANAGARI_SOUNDS
+                                 and bool(re.search(r"[।.,!?…]$", word.strip())))
     if filler:
         key = re.sub(r"(.)\1+", r"\1", key)
     return {"key": key, "sound": _fold(key), "script": script, "filler": filler}

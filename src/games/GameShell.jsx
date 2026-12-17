@@ -138,7 +138,9 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
       const out = await checkRound(gameId, index, current?.step ?? '', pcmToWav(joinPcm(r.chunks)));
       setResult(out);
       if (out.caught) setTries((t) => t + 1);
-      if (out.ok) setSaid((s) => (s.includes(target) ? s : [...s, target]));
+      // For her own answers, keep what she said; for set sentences, the sentence.
+      const kept = (current ? current.target : round.check === 'open' ? out.heard : target) || target;
+      if (out.ok) setSaid((s) => (s.includes(kept) ? s : [...s, kept]));
     } catch {
       setResult({ ok: false, caught: false, message: "I didn't catch that. Could you say it once more?", message_hi: 'मैं सुन नहीं पाई। क्या आप एक बार और बोलेंगी?' });
     }
@@ -232,7 +234,9 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
               success={result?.ok} said={said} />
             {current?.prompt && <p className="game-prompt">{current.prompt}</p>}
             <p className="game-target">
-              {round.check === 'open' && !current ? <><em>{round.starter}</em> …</>
+              {round.check === 'open' && !current ? (round.starter
+                ? <><em>{round.starter}</em> …</>
+                : <em>{lang === 'hi' ? 'अपने शब्दों में जवाब दीजिए।' : 'Answer in your own words.'}</em>)
                 : current?.step === 'situation' && !beginner ? <><strong>{current.starter}</strong> …</>
                   : <strong>{target}</strong>}
             </p>

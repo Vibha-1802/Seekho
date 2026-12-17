@@ -271,3 +271,33 @@ def test_verbatim_filler_evidence_never_changes_the_shown_counts():
     assert m["filler_evidence_verbatim"]["value"] == 4 and m["filled_pauses"]["value"] == 0
     assert out["transcription_metadata"]["transcript_used"] == text
     assert "thinking_cafe" in [g["game"] for g in out["games"]["all"]]  # used as evidence for the game
+
+
+def test_open_cafe_round_is_judged_against_the_order_not_the_instruction():
+    c = games.template("thinking_cafe", {"with_fillers": "umm I study", "clean": "I study science", "fillers": ["umm"],
+                                         "topic": "name"}, "beginner", "")
+    r = c["rounds"][1]
+    assert games.open_question(r) == "What is your name?"
+    asked = []
+
+    class Judge(FakeLLM):
+        async def complete(self, msgs):
+            asked.append(json.loads(msgs[1]["content"])["question"])
+            return '{"makes_sense": true}'
+
+    assert asyncio.run(games.llm_open_check({"j": Judge({})}, games.open_question(r), "My name is Vibha.")) is True
+    assert asked == ["What is your name?"]
+    assert games.check(r, "My name is Vibha.")["ok"]  # the phrase check agrees when no model is available
+
+
+def test_hesitation_sounds_are_fillers_not_hindi_and_do_not_open_the_backpack():
+    from backend.text import describe
+    assert describe("अं।")["filler"] and describe("आ।")["filler"] and describe("हम्म")["filler"]
+    assert not describe("आ")["filler"]  # "आ रही" is a word, not a sound
+    text = "I am from Jaipur. अं। आ। I study science. अं। I like music."
+    r = run(text, {"thoughts": [{"topic": "other", "original": "अं। आ।", "meaning": "She adds more information after a pause.",
+                                 "language": "hindi"}]})
+    games_found = [g["game"] for g in r["games"]["all"]]
+    assert "language_backpack" not in games_found and "thinking_cafe" in games_found
+    assert r["mathematical_speech_analysis"]["metrics"]["hindi_ratio"]["value"] == 0
+    assert any(g["target"] == "thought" and g["action"] == "dropped" for g in r["guard_log"])

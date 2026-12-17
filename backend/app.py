@@ -289,7 +289,7 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
                 print(f"voice detection failed: {problem}")
         result = games.check(r, heard, words, speech, config("games")["long_pause_s"])
         if r["check"] == "open" and result["caught"]:
-            judged = await games.llm_open_check(providers, r.get("prompt_en") or r["target"], heard)
+            judged = await games.llm_open_check(providers, games.open_question(r), heard)
             if judged is not None:
                 result.update(ok=judged and games.latin(heard), detail={**result["detail"], "llm_check": judged})
         result["message"], result["message_hi"] = games.message(result, r)

@@ -181,8 +181,10 @@ def build(kind, material, vocab, thoughts, bridge, upgraded, transcript, setting
     if kind == "repetition":
         return variety_items(tokens, material, upgraded, settings) or None
     if kind == "hindi_phrases":
+        from .guard import sayable
         pairs = [{"hindi": t["original"], "say": t["meaning"]} for t in thoughts
-                 if t.get("language") != "english" and DEVANAGARI.search(t["original"]) and english(t["meaning"])]
+                 if t.get("language") != "english" and any(DEVANAGARI.search(w) and not describe(w)["filler"] for w in tokenize(t["original"]))
+                 and english(t["meaning"]) and sayable(t["meaning"])]
         if bridge and not any(p["hindi"] == bridge["hindi"] for p in pairs):
             pairs.insert(0, {"hindi": bridge["hindi"], "say": bridge["english"]})
         return pairs[:3] or None

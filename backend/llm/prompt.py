@@ -12,7 +12,7 @@ Rules:
 - token_labels: label every token by its meaning in context. "main" may be English or Hindi "I": decide from context, else "ambiguous". Names and places are "proper".
 - sentences: start and end are token indexes, inclusive. A natural short answer is "natural_fragment", not "abandoned".
 - patterns: English only. Hindi is never an error. Accept valid Indian English. Skip anything on tokens marked uncertain, and possible transcription slips. A successful self-correction has no pattern. "original" must be copied exactly from the transcript. Use the same concept_id for the same idea (for example aux_am).
-- thoughts: only what was said. Never invent facts or list topics that are absent.
+- thoughts: only what was said. Never invent facts or list topics that are absent. "meaning" is her idea as she would say it, in simple first-person English ("I like cooking"), never a description of her or her speech ("She adds information after a pause"). Hesitation sounds (अं, आ, umm) are not thoughts.
 - events: only with an exact quote as evidence.
 - A "filler" event is "like", "actually", "basically", "you know" or "matlab" used only to fill time, never with its real meaning ("I like cooking" is not a filler). Quote the word before it together with the filler, e.g. "am like".
 - bridge: one Hindi part copied exactly, with simple English. null if there is no Hindi.

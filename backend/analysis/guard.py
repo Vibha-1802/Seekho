@@ -114,6 +114,21 @@ def one_of_each(text):
     return " ".join(kept), dropped
 
 
+META = re.compile(r"\b(speaker|pauses?|hesitat\w*|filler\w*|says|mentions?|talks? about|adds? (more )?information|"
+                  r"describes?|struggl\w*|trails? off)\b", re.I)
+THIRD = re.compile(r"\b(she|her|he|his|the learner|learner)\b", re.I)
+
+
+def meta_meaning(meaning):
+    """A description of her speech ("She adds more information after a pause"), not her idea. Dropped."""
+    return bool(META.search(meaning or ""))
+
+
+def sayable(english):
+    """English she could say herself: not a description of her and not about her in the third person."""
+    return bool(english) and not META.search(english) and not THIRD.search(english)
+
+
 def learner_text(analysis):
     """Every LLM field the learner may see."""
     fix = analysis.get("one_fix") or {}
@@ -158,6 +173,17 @@ def apply(analysis, tokens, transcript):
                         "reason": "banned wording, not in English, or not spoken to the learner"})
             out[key] = ""
     out["strengths"] = [s for s in out.get("strengths", []) if not unsafe(s["text"], transcript)]
+    kept = []
+    for t in out.get("thoughts", []):
+        if meta_meaning(t.get("meaning")):
+            log.append({"target": "thought", "action": "dropped", "reason": f"meaning describes her instead of saying her idea: {t['meaning'][:60]}"})
+        else:
+            kept.append(t)
+    out["thoughts"] = kept
+    bridge = out.get("bridge")
+    if bridge and meta_meaning(bridge.get("english")):
+        log.append({"target": "bridge", "action": "dropped", "reason": "English part describes her instead of saying it"})
+        out["bridge"] = None
     hindi = dict(out.get("hindi") or {})
     for key in ("strength", "why", "next_step"):
         text = hindi.get(key, "")
