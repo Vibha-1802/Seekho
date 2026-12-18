@@ -1,14 +1,3 @@
-# Didi: a judgment-free English speaking coach
-
-Didi helps a young woman in small-town India, who thinks in Hindi and is learning to speak English,
-answer one question out loud: **"Tell me about yourself."** She records up to 30 seconds, sees her own
-words straight away, and gets warm feedback from a coach she chose. It shows one strength, how far she
-has come, and up to three short games built from her own sentences.
-
-The product goal is not to grade her. It is to make her want to try again. Every design decision below
-follows from that.
-
----
 
 ## Contents
 
@@ -20,14 +9,13 @@ follows from that.
 6. [Ambiguities in the brief and the assumptions we made](#6-ambiguities-and-assumptions)
 7. [Optimising the pipeline: what is done and what comes next](#7-optimising-the-pipeline)
 8. [How the numbers are calculated](#8-how-the-numbers-are-calculated)
-9. [Games](#9-games)
+9. [Games: what each one is and what triggers it](#9-games)
 10. [Configuration](#10-configuration)
 11. [API](#11-api)
 12. [Project structure](#12-project-structure)
 13. [Privacy, data and cost](#13-privacy-data-and-cost)
 14. [Testing and evaluation](#14-testing-and-evaluation)
 15. [Known limitations and what has not been verified](#15-known-limitations)
-16. [Character voices, artwork and licences](#16-character-voices-artwork-and-licences)
 
 ---
 
@@ -238,6 +226,46 @@ sequenceDiagram
 
 ## 4. The pipeline, step by step
 
+### How we made the pipeline fast
+
+The simple design is to record all 30 seconds, upload the file, transcribe it, and analyse only when she
+presses "Get my feedback". She would wait for every step in turn, after she has already finished speaking.
+We changed two things so that most of the work is done before she asks.
+
+**1. Transcription happens while she speaks, over a WebSocket.**
+
+- The browser does not wait for the 30 seconds to end. It sends the audio in 100 ms chunks
+  (`public/pcm-worklet.js`) over a WebSocket to the backend's `/stream`.
+- The backend relays each chunk to Sarvam's streaming speech-to-text at once. Sarvam sends words back as they
+  are recognised (`transcript.partial`, then `transcript.final` for each sentence), and the backend passes them
+  straight to the browser.
+- Her words therefore appear on screen as she says them. When she presses Done, the transcript is already
+  there, and the review screen opens in about 0.2 s instead of after a full upload and re-transcription.
+
+**2. Feedback starts by itself, the moment the stream ends.**
+
+- While relaying, the backend keeps a copy of the audio and the final words in memory. When Sarvam's
+  `session.end` arrives, `finish_stream` creates the recording record and starts `prepare()` in the
+  background (`backend/app.py`). Nothing needs to be uploaded after Done.
+- `prepare()` runs the two Sarvam REST passes (word timings and fillers) **at the same time**, then the full
+  analysis (4.3) with one language-model call.
+- At the same moment, the review screen asks for feedback in the background
+  (`src/components/SpeakFlow.jsx`). When she presses "Get my feedback", `/api/analyse` returns the prepared
+  result, or waits only for what is left. If she never opens the feedback, that attempt is deleted.
+- If her words differ from what the server heard, the background analysis is cancelled and a new one runs
+  on her words. If the server lost its copy, the browser uploads the audio and asks again.
+
+| Step | Simple design | Our pipeline |
+| --- | --- | --- |
+| Transcription | Starts after the 30 s recording ends, on an uploaded file | Runs while she speaks, word by word over a WebSocket |
+| Review screen | After upload and transcription | About 0.2 s after Done |
+| Analysis | Starts when she presses "Get my feedback" | Starts when the stream ends, while she reads her words |
+| "Get my feedback" | Waits for the whole analysis | Usually ready at once (0.1 s in the stand-in test) |
+
+The backend prints `Feedback ready in the background X s (Sarvam passes A s, analysis B s)` after each
+recording, so the time saved can be measured. Other speed-ups, and what comes next, are in
+[section 7](#7-optimising-the-pipeline).
+
 ### 4.1 Capture and live transcription
 
 - **Capture.** The browser records 16 kHz mono PCM with an AudioWorklet (`public/pcm-worklet.js`), for 30
@@ -337,7 +365,7 @@ the obvious approach was the wrong one.
 | **Treat Hindi as an error** | She knew what to say; she lacked the English | "You knew what to say" shows her Hindi and its English. Language Backpack turns Hindi phrases into English to keep |
 | **Detect language with a dictionary** | "main", "to", "do" are both Hindi and English | Language is labelled by the model in context. Code checks its answers against the transcript |
 | **Treat repetition as one thing** | "I like like dancing" (a stumble) and "I like books. I like music. I like cricket." (overuse) need opposite help | Stumbles get "say it once, smoothly". Overuse gets "another word that fits", with her own word still an option |
-| **Use the transcript's full stops as sentence ends** | Speech-to-text puts a full stop wherever she paused, so "I. Learn English. My father work. Bank." looks like five sentences | Pause Architect, which depended on this, was **removed**. Sentence boundaries come from the model, and games need a real sentence of 3+ English words |
+| **Use the transcript's full stops as sentence ends** | Speech-to-text puts a full stop wherever she paused, so "I. Learn English. My father work. Bank." looks like five sentences | Sentence boundaries come from the model, not from punctuation, and games need a real sentence of 3+ English words |
 | **Always pick some game** | A game built from fragments ("I am giving something. Hello. Nine.") is nonsense | If the answer cannot be followed, she is asked to try again, and that attempt is not kept |
 | **Keep audio to show progress** | Her voice is personal | Audio stays in memory for 30 minutes at most. "Then vs now" replays audio only if she opts in, and then only from her own browser |
 | **Generate game content with the model** | Models invent facts and contradict themselves (one asked "What will you do tomorrow instead of college?" with the answer "I will go to college tomorrow.") | Templates built from her stored words always work. The model may add made-up situations, which the guard checks. Instructions shown to her are written in code, so they cannot contradict the target |
@@ -451,34 +479,155 @@ Every threshold is an untested assumption in `backend/config/`.
 
 ## 9. Games
 
-| Game | Chosen when | What she does |
-| --- | --- | --- |
-| **Language Backpack** | A Hindi phrase of 2+ real Hindi words whose English is one clear sentence | Flips a card from Hindi to English, packs it, says it, then uses it in a made-up situation |
-| **Time Post Office** | A tense slip ("Yesterday I go") | Posts the letter to Past, Present or Future, picks the verb, says it; then posts her own other event to another time |
-| **Family Group Chat** | A he/she verb slip ("My father work") | Picks the reply in a made-up family chat and says it. The model may add other people ("my parents work") |
-| **Lost and Found Desk** | A missing small word ("I live Gujarat"), from a model pattern or from the thought map | Picks the small word (in/on/at/a/the) at a help desk or on a map, then says the sentence |
-| **Movie Director** | Jumbled order or an unfinished sentence ("I like to.") | Places Who / Doing what / What cards, or finishes the scene her own way |
-| **Thinking Café** | 3+ fillers | Takes a quiet "brewing" moment, then says the order. In the last round there is no button |
-| **Listening Camera** | Articulation ≥ 220 wpm **and** an unfinished or restarted sentence | Says one idea at a time; each becomes a photo in an album |
+Games turn one slip into a short practice. Each game is built from **her own sentence**, so she practises what
+she actually said, not a textbook example. After the feedback page she is asked "Would you like to play a
+game?" She can play it or say no; nothing is lost either way.
 
-**Rules for every game:**
+The code is in `backend/analysis/games.py` (choosing, content, checking) and `src/games/` (one scene per game).
+Titles, reasons and thresholds are in `backend/config/games.json`.
+
+### 9.1 How a game is triggered
+
+```
+her recording
+   │
+   ▼
+analysis (transcript, fillers, speed, thought map, grammar patterns from the model)
+   │
+   ▼
+Can the answer be followed? ── no ──► "Let's try that once more" popup with sentence starters.
+   │ yes                               No game. "Record again" deletes that attempt.
+   ▼
+Look for evidence for each of the 7 games (table in 9.2)
+   │
+   ▼
+Rank what was found (9.4) and keep the top 3, at most one of each game
+   │
+   ▼
+"Would you like to play a game?" → Game 1 of 3 → "Next game (2 of 3)" → … → "Done for now"
+```
+
+**When she gets the popup instead of a game.** Any one of these is enough:
+- the model judged `communication_success` or `relevance` as "no";
+- fewer than 4 words, not counting fillers;
+- no real sentence: none has 3+ English words with English making up at least 60% of it, **and** either half
+  the sentences are one or two words, or there are fewer than 6 English content words.
+
+**When nothing is found.** If the answer can be followed but no game has enough evidence, the feedback page
+shows the older cards instead ("You knew what to say", one "Try this" and one practice idea).
+
+### 9.2 The seven games and what triggers each
+
+| Game | Triggered by | Example of what she said | What she practises |
+| --- | --- | --- | --- |
+| **Language Backpack** | An idea she said in Hindi | "मेरे पापा bank में काम करते हैं" | Saying that idea in English |
+| **Time Post Office** | A **tense** slip | "Yesterday I go to market" | Past, present or future verb |
+| **Family Group Chat** | A **he/she verb** slip (subject-verb agreement) | "My father work in bank" | "works", "goes", "has" |
+| **Lost and Found Desk** | A **missing small word** (article or preposition) | "I live Jaipur" | in, on, at, near, a, the … |
+| **Movie Director** | **Jumbled order** or an **unfinished** sentence | "I like to." | Who + doing what + what, and finishing the idea |
+| **Thinking Café** | **3 or more fillers** | "I um am uh studying hmm B.Com" | A quiet pause instead of "umm" |
+| **Listening Camera** | **Very fast** speech **plus** unfinished or restarted sentences | Many ideas run together | One idea at a time |
+
+The details of each trigger, taken from the code:
+
+**Language Backpack** ("You knew what to say in Hindi. Let's pack the English way to say it.")
+- *Triggered when:* the thought map has a part she said in Hindi (or the Hindi bridge card exists), and
+  - it has at least **2 real Hindi words**: hesitation sounds like "हम्म" or "उम्म" do not count;
+  - its English meaning is **one sentence of 3+ words**, in English, and passes the guard.
+- *Not triggered when:* it is a single Hindi word or only a hesitation sound. Two Hindi parts with the same
+  English become one card.
+- *What she does:* flips a card from Hindi to English, packs it in the bag, says it, then uses it in a
+  made-up situation. Up to 3 cards.
+
+**Time Post Office** ("One sentence can show its time more clearly. Post it to the right mailbox.")
+- *Triggered when:* the model reports a pattern in category `tense` with a corrected sentence.
+- *What she does:* posts the letter to Past, Present or Future, picks the verb, says it. The second letter is
+  another event from her own transcript, set in a different time.
+
+**Family Group Chat** ("Talking about other people changes the verb a little. A chat makes it easy.")
+- *Triggered when:* the model reports a pattern in category `subject_verb_agreement`.
+- *What she does:* picks the right reply in a made-up family chat and says it. The model may add other people
+  ("my parents work") so she sees the verb change.
+
+**Lost and Found Desk** ("A small word can make your meaning exact. Find the one that fits.")
+- *Triggered when*, either:
+  - the model reports a pattern in category `articles` or `prepositions`; or
+  - the thought map shows the only difference between what she said and what she meant is 1 or 2 added small
+    words (in, on, under, beside, at, near, from, to, a, an, the). This catches "I live Jaipur" → "I live in
+    Jaipur" even when the model did not list it as a pattern.
+- *What she does:* picks the missing word at a help desk or on a map, then says the whole sentence.
+
+**Movie Director** ("One idea was not finished. Direct the scene and finish it your way.")
+- *Triggered when*, any of:
+  - the model reports a pattern in category `sentence_structure` or `incomplete_sentence`;
+  - the model's suggestion has a blank placeholder such as "I like to [do something]";
+  - the model marked a sentence as abandoned (she stopped partway), with 2+ English words.
+- *What she does:* places Who / Doing what / What cards in order, or, for an unfinished sentence, finishes the
+  scene her own way. Any sensible ending is accepted.
+
+**Thinking Café** ("You used some 'umm' sounds while thinking. Here you can practise taking a quiet moment instead.")
+- *Triggered when:* there are **3 or more fillers** (`min_fillers`). The count is the larger of the fillers in
+  the shown transcript and the fillers in the background verbatim pass. "um", "uh", "hmm" and standalone
+  Devanagari sounds like "उम्म" count; "like" after "I" or "to" does not.
+- *Not triggered when:* the filler-heavy sentence has fewer than 2 English words once fillers are removed.
+- *What she does:* takes a quiet "brewing" moment, then says the order. In the last round there is no button.
+- This is the only game that does not affect being understood, so it ranks lowest (see 9.4).
+
+**Listening Camera** ("You shared many ideas quickly. Let's give each one its own photo.")
+- *Triggered only when all of these hold:*
+  - her audio is available;
+  - articulation rate is **220 words a minute or more** (`fast_articulation_wpm`; an **untested** threshold);
+  - at least one sentence is unfinished or restarted;
+  - the thought map has 2+ ideas that can be said in English.
+- Fast speech alone never triggers it.
+- *What she does:* says one idea at a time; each one becomes a photo in an album.
+
+**Grammar slips that never become a game:** a pattern with uncertain words from speech-to-text, or one she
+fixed herself while speaking. These are listed under "skipped" in the developer view.
+
+### 9.3 Beginner or confident
+
+Each game has a beginner and a confident version. She is a **beginner** unless the internal
+`independent_practice_readiness` index is known and at least `0.6`. Beginners get Hindi hints and choices to
+pick from; confident learners get fewer ready-made answers.
+
+### 9.4 Which games win when several are found
+
+```
+rank = 3 × affects_communication + min(count, 3) + seen_before
+```
+
+- `affects_communication` is 1 for every game except Thinking Café (0), so a slip that changes the meaning
+  always beats fillers.
+- `count` is how many times it happened, capped at 3, so one very frequent slip cannot crowd out the rest.
+- `seen_before` is 1 if the same pattern was in an earlier recording, or she was given that game before.
+- Ties follow a fixed order: Thinking Café, Listening Camera, Backpack, Post Office, Group Chat, Lost and
+  Found, Movie Director.
+
+Example: two tense slips, also seen last time = 3 + 2 + 1 = **6**. Five fillers = 0 + 3 + 0 = **3**. She is
+offered the Time Post Office first and the Thinking Café after it.
+
+The working is shown in the developer view as `rank_working`.
+
+### 9.5 Rules for every game
 - No scores, lives, timers or red marks, and the banned-word rules apply in English and Hindi.
 - English targets use the English voice of her chosen coach and tone.
 - Hint, Hear it, Hear it slowly, Try again and Skip are always there; after two tries she is offered "Let's move on".
+- Every game goes Notice → Discover → Understand → Say it.
 - It works at 320 px, with 48 px touch targets, using the keyboard, and with reduced motion respected.
 
-**Checking a spoken round** (`POST /api/games/check`):
+### 9.6 Checking a spoken round (`POST /api/games/check`)
 - The target is read from the server, never from the browser, and the audio stays in memory.
 - Grammar rounds need the corrected words in order, so "father work" never passes for "father works".
 - Idea rounds need 60% of the content words.
 - Open rounds are judged by the model against the real question, with a phrase check as fallback.
 - If nothing was heard, the app says "I didn't catch that."
 
-**Order and lifetime:**
-- Up to 3 games per recording, highest rank first, played one after another.
+### 9.7 Order and lifetime
+- Up to 3 games per recording (`max_games`), highest rank first, played one after another.
 - A new recording drops every unplayed game from earlier recordings.
+- An unplayed game from her latest recording can appear on "Meet your coach" as "A game for you".
 - Game rows live in their own table, so they never enter the progress comparison.
-- Removed: **Pause Architect** (see [section 5](#5-reasoning-from-first-principles)).
 
 ---
 
@@ -488,18 +637,13 @@ Every threshold is an untested assumption in `backend/config/`.
 
 | Variable | Default | Use |
 | --- | --- | --- |
-| `SARVAM_API_KEY` | none | Speech-to-text, the feedback model, voices. Required |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | none, `gemini-3.8-flash` | Second feedback model |
+| `SARVAM_API_KEY` | none | Speech-to-text, the feedback model and voices. Required |
+| `GEMINI_API_KEY` | none | Optional second feedback model, used if Sarvam's fails |
 | `SARVAM_LLM_MODEL` | `sarvam-105b` | Feedback model |
-| `SARVAM_30B_MODEL`, `GPTOSS_URL`, `GPTOSS_API_KEY`, `GPTOSS_MODEL` | none | Optional extra models |
 | `SARVAM_STT_LANGUAGE` | `hi-IN` | Speech-to-text language |
-| `FILLER_PASS` | on | `0` turns off the background verbatim filler pass |
-| `CROSS_CHECK` | off | `1` brings back the two-engine check with Whisper and questions |
-| `SARVAM_FINAL_MODE`, `RECONCILE_MAX_RETRIES` | `verbatim`, 3 | Cross-check mode only |
-| `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE`, `WHISPER_BEAM`, `WHISPER_LANGUAGE` | `small`, `cpu`, `int8`, 5, detect | Cross-check mode only. Do not force `en` |
-| `WHISPER_BACKEND`, `OPENAI_API_KEY`, `WHISPER_OFF` | `local` | `openai` is paid |
-| `EMBEDDING_MODEL` | `intfloat/multilingual-e5-base` | Meaning comparison (optional install) |
-| `DIDI_DB`, `PORT`, `HOST` | `data/didi.db`, 8787, 127.0.0.1 | Storage and server |
+| `FILLER_PASS` | on | `0` turns off the background filler pass (saves one speech-to-text call) |
+| `CROSS_CHECK` | off | `1` turns on the slower two-engine check with local Whisper (its settings are in `.env.example`) |
+| `DIDI_DB`, `PORT`, `HOST` | `data/didi.db`, 8787, 127.0.0.1 | Storage and server address |
 
 ### `backend/config/` (all untested assumptions; edit freely)
 
@@ -556,7 +700,7 @@ All routes are on the backend and check the page's origin. Learners are told apa
 | `backend/tests/` | 113 Python tests |
 | `test/` | 45 Node tests |
 | `eval/` | Model and transcription evaluation |
-| `server/`, `whisper_service/` | The older Node backend (transcription only; fallback) and its Whisper service |
+| `whisper_service/engine.py` | Local Whisper, used only when `CROSS_CHECK=1` |
 | `CHECKLIST.md` | Status of every required parameter |
 
 ---
@@ -566,8 +710,9 @@ All routes are on the backend and check the page's origin. Learners are told apa
 | Service | Receives |
 | --- | --- |
 | Sarvam | Her audio (speech-to-text, "Say it with me", game rounds); her transcript and summaries of earlier attempts (feedback model); card text (voice) |
-| Gemini (only with a key) | The same text, never audio; used if Sarvam's model fails. Check its free-tier data terms |
-| Whisper, Silero, spaCy, embeddings | Run on the machine running the backend |
+| Gemini (only if a key is set) | The same text, never audio, and only when Sarvam's model fails |
+
+Voice detection and spaCy run on the machine running the backend.
 
 **What is kept:**
 - **Audio:** in memory for 30 minutes at most, never written to disk. It is kept in the browser only if she
@@ -618,47 +763,3 @@ Tests with stand-in models prove the logic only. They say nothing about accuracy
 - **One machine:** there is no login and the server is meant to run on your own machine; SQLite is for one
   machine.
 - `CHECKLIST.md` lists the status of every required parameter.
-
----
-
-## 16. Character voices, artwork and licences
-
-### Generating the coach clips (Sarvam Bulbul)
-
-1. `npm run audio:estimate`: lists files and cost, with no API calls.
-2. `npm run audio:audition`: five sample clips in `auditions/`.
-3. `npm run audio:generate -- --approved`: an introduction and a feedback clip per coach, in the Gentle tone.
-
-Settings are in `src/data/voices.json`: speaker, pace and temperature, and the Devanagari spelling for each
-Romanised Hindi phrase. Existing files are never regenerated unless you add `--force`.
-
-| Coach | Bulbul speaker |
-| --- | --- |
-| Didi | ishita |
-| Bhaiya | ratan |
-| Pari | simran |
-| Student Buddy | aditya |
-| Bruno | shubh |
-
-### Final artwork
-
-Put images in `public/avatars/` and point the coach's `avatar.src` in `characters.json` at them (`happy`,
-`thinking`, `cheering`, `encouraging`). A missing expression uses `happy`; a file that fails to load shows the
-placeholder.
-
-### Licences
-
-| Asset | Licence |
-| --- | --- |
-| Placeholder avatars and icons | Drawn for this project |
-| Baloo 2 font (`@fontsource/baloo-2`) | SIL Open Font License 1.1 |
-| React, Vite, Express, ws, FastAPI, httpx, pydantic | MIT / BSD |
-| Silero VAD | MIT |
-| spaCy and `en_core_web_sm` | MIT |
-| faster-whisper | MIT |
-
-Sources: [Sarvam speech-to-text](https://docs.sarvam.ai/api/api-guides-tutorials/models/saaras),
-[Sarvam chat API](https://docs.sarvam.ai/api-reference/chat/chat-completions),
-[Sarvam text-to-speech](https://docs.sarvam.ai/api-reference-docs/text-to-speech/convert),
-[Sarvam pricing](https://docs.sarvam.ai/api/getting-started/pricing),
-[faster-whisper](https://github.com/SYSTRAN/faster-whisper).
