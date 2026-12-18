@@ -396,3 +396,18 @@ def test_pause_architect_is_removed_and_old_rows_are_never_offered():
     store = Store(":memory:")
     store.add_game("old", "one", "a1", "pause_architect", 9, "beginner", {"source": {}})
     assert games.choose_offer(store, "one", "s1", "a1") is None
+
+
+def test_a_missing_small_word_from_the_thought_map_opens_lost_and_found():
+    text = "My name is Ananya. I Live Jaipur. I live. Home. I learn. English. I"
+    r = run(text, {"thoughts": [{"topic": "name", "original": "My name is Ananya.", "meaning": "My name is Ananya.", "language": "english"},
+                                {"topic": "hometown", "original": "I Live Jaipur.", "meaning": "I live in Jaipur.", "language": "mixed"},
+                                {"topic": "skills", "original": "I learn. English.", "meaning": "I am learning English.", "language": "mixed"}]})
+    lost = next(g for g in r["games"]["all"] if g["game"] == "lost_and_found")
+    item = lost["source"]["items"][0]
+    assert (item["original"], item["suggested"]) == ("I Live Jaipur", "I live in Jaipur")
+    c = games.template("lost_and_found", lost["source"], "beginner", text)
+    assert c["rounds"][0]["little_word"] == "in" and c["rounds"][0]["scene"] == "map"
+    assert games.check(c["rounds"][0], "I live in Jaipur")["ok"] and not games.check(c["rounds"][0], "I live Jaipur")["ok"]
+    # "I learn. English." -> "I am learning English." changes more than a small word: not this game.
+    assert len(lost["source"]["items"]) == 1

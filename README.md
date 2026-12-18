@@ -1,544 +1,664 @@
 # Didi: a judgment-free English speaking coach
 
-The character system for Seekho's speaking coach: five coaches, three tones,
-four avatar expressions, read-aloud preview and a chat preview. Sample lines are mock
-data.
+Didi helps a young woman in small-town India, who thinks in Hindi and is learning to speak English,
+answer one question out loud: **"Tell me about yourself."** She records up to 30 seconds, sees her own
+words straight away, and gets warm feedback from a coach she chose. It shows one strength, how far she
+has come, and up to three short games built from her own sentences.
 
-Phase 2 adds a 30-second answer to "Tell me about yourself", two-engine
-transcription, feedback cards and an internal learner support profile. There is
-no login and no teaching engine.
+The product goal is not to grade her. It is to make her want to try again. Every design decision below
+follows from that.
 
-## Setup
+---
 
-You need Node.js 20.19 or newer (22.12 or newer on the 22 line).
+## Contents
 
-    npm install
-    npm run dev       # open the address it prints (recording also needs the backend, below)
-    npm test          # checks the feedback and safety rules
-    npm run build     # production files in dist/
-    npm run preview   # serve the production build
+1. [Set up and run](#1-set-up-and-run)
+2. [What the learner experiences](#2-what-the-learner-experiences)
+3. [System diagram](#3-system-diagram)
+4. [The pipeline, step by step](#4-the-pipeline-step-by-step)
+5. [Reasoning from first principles: where we did not take the obvious approach](#5-reasoning-from-first-principles)
+6. [Ambiguities in the brief and the assumptions we made](#6-ambiguities-and-assumptions)
+7. [Optimising the pipeline: what is done and what comes next](#7-optimising-the-pipeline)
+8. [How the numbers are calculated](#8-how-the-numbers-are-calculated)
+9. [Games](#9-games)
+10. [Configuration](#10-configuration)
+11. [API](#11-api)
+12. [Project structure](#12-project-structure)
+13. [Privacy, data and cost](#13-privacy-data-and-cost)
+14. [Testing and evaluation](#14-testing-and-evaluation)
+15. [Known limitations and what has not been verified](#15-known-limitations)
+16. [Character voices, artwork and licences](#16-character-voices-artwork-and-licences)
 
-To try it on a phone on the same Wi-Fi: `npm run dev -- --host`.
+---
 
-## Character voices (Sarvam AI)
+## 1. Set up and run
 
-Voices are generated once with Sarvam's Bulbul model and played from
-`public/audio/`. The character clips need no key to play. Recording and feedback use the Python
-backend described below, which calls Sarvam.
+### What you need
 
-1. Create a key in the Sarvam dashboard.
-2. Copy `.env.example` to `.env` (next to `package.json`) and set
-   `SARVAM_API_KEY=your_key`. Git ignores `.env`.
-3. `npm run audio:estimate` shows the files, characters and cost. No API calls.
-4. `npm run audio:audition` makes five clips in `auditions/`. Listen to them.
-5. When happy, `npm run audio:generate -- --approved` makes the library: an
-   introduction and a feedback clip per coach, in the Gentle tone (10 clips).
-   Only these two lines have audio. The greeting plays in any tone. In
-   Playful and Energetic the feedback message shows as text, with a note that voice is available in Gentle. To generate more, add to
-   `library` in `src/data/voices.json`.
-6. Commit `public/audio/` and `src/data/audioManifest.json`.
-
-| Coach | v3 speaker | How Sarvam describes it | v4 Flash persona to compare |
-| --- | --- | --- | --- |
-| Didi | ishita | polished, articulate | ishita_enhi_companion |
-| Bhaiya | ratan | rich, mature | ratan_hi_latenight_warm (Hindi persona) |
-| Pari | simran | rich, mature | simran_enhi_companion |
-| Student Buddy | aditya | modern, crisp | aditya_hi_conversational |
-| Bruno | shubh | confident, bold | shubh_enhi_ads |
-
-Settings are in `src/data/voices.json`:
-
-- `speaker`, `paceScale`, `audioDir` per coach; `pace` and `temperature` per
-  tone. Only pace and temperature are sent (pitch and loudness are left out,
-  because Sarvam's pages disagree on whether v3 supports them).
-- `speech` maps each Romanised Hindi phrase to Devanagari. The screen keeps the
-  Romanised text. Add an entry when you add a Hindi phrase.
-
-Existing files are never regenerated on their own. After changing text or a
-voice, the script lists what is out of date; add `--force` (and, to limit cost,
-`--character=pari`) to replace them. If on-screen text no longer matches a
-clip, that line has no audio until you regenerate it.
-
-To compare the newer model on the audition lines only:
-`npm run audio:audition -- --model=bulbul:v4-flash`. Using v4 for the whole
-library means setting `model` and each `speaker` in `voices.json` to v4 values.
-
-Sources: [models](https://docs.sarvam.ai/api/getting-started/models/bulbul),
-[voices](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/voices),
-[REST API](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/rest-api),
-[pricing](https://docs.sarvam.ai/api/getting-started/pricing)
-(checked 17 December 2026).
-
-## Running the app (Python backend)
-
-One FastAPI service holds the keys, transcribes, analyses and serves the built app.
-
-### Set up once (Anaconda Prompt, in the project folder)
-
-    conda create -n didi python=3.11 -y
-    conda activate didi
-    pip install -r backend/requirements.txt
-    pip install -r backend/requirements-optional.txt   # optional: compares meaning across attempts
-
-The first run downloads the Whisper model (about 0.5 GB). FFmpeg is only needed
-for audio that is not the app's own 16 kHz WAV.
-
-### Run (two windows)
-
-    conda activate didi && npm run server     # http://127.0.0.1:8787
-    npm run dev
-
-Add `?debug=1` to the address for the dashboard. On an Android phone, use USB port
-forwarding in `chrome://inspect` (the microphone needs localhost or https).
-
-### Node server (fallback)
-
-`npm run server:node` (plus `npm run whisper`) still does recording and
-transcription, without feedback. Compare the two on a real recording before
-deleting it:
-
-    npm run server:node
-    python -m uvicorn backend.app:app --port 8788
-    python -m backend.parity recording.wav
-
-This comparison has not been run yet.
-
-## Architecture and data flow
-
-    record (browser) -> /stream (live words) 
-                     -> /reconcile: Sarvam REST + faster-whisper -> compare -> one transcript
-    Get my feedback  -> /api/analyse (recording ID, no re-upload)
-        Silero VAD ----\
-        spaCy, n-grams -> one LLM call -> guard -> modules 1-5 -> patterns -> progression
-        -> cards (learner) and support profile (dashboard only); saved to SQLite
-
-| Path | Holds |
-| --- | --- |
-| `backend/app.py` | Routes: `/health`, `/transcribe`, `/stream`, `/reconcile`, `/api/analyse`, `/api/attempts/{id}`, `/api/progression/{learner_id}`, `/api/interaction-events`, `/api/tts` |
-| `backend/transcription/` | Both engines and reconciliation |
-| `backend/analysis/` | Modules 1 to 6, guard, pattern recognition, cards |
-| `backend/llm/` | Providers, prompt, response schema |
-| `backend/config/` | All thresholds, bounds and weights |
-| `server/`, `whisper_service/` | Node fallback and its Whisper service (`engine.py` is shared) |
-| `eval/`, `CHECKLIST.md` | Evaluation scripts and coverage |
-
-Every module is timed and isolated: if one fails, `module_errors` says so and the
-rest still run.
-
-## Settings (`.env`)
-
-| Variable | Default | Use |
+| Tool | Version | Why |
 | --- | --- | --- |
-| `SARVAM_API_KEY` | none | Transcription, feedback model, voices |
-| `GEMINI_API_KEY` | none | Second feedback model |
-| `SARVAM_LLM_MODEL`, `GEMINI_MODEL` | `sarvam-105b`, `gemini-3.8-flash` | |
-| `GPTOSS_URL`, `GPTOSS_API_KEY`, `GPTOSS_MODEL` | none | Optional OpenAI-compatible host |
-| `SARVAM_30B_MODEL` | none | Optional |
-| `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE`, `WHISPER_BEAM`, `WHISPER_LANGUAGE` | `small`, `cpu`, `int8`, 5, detect | Do not force `en` |
-| `WHISPER_BACKEND`, `WHISPER_OFF` | `local` | `openai` is paid |
-| `SARVAM_STT_LANGUAGE`, `SARVAM_FINAL_MODE` | `hi-IN`, `verbatim` | |
-| `CROSS_CHECK` | off | `1` brings back the slow two-engine check (Sarvam verbatim + Whisper, re-checks and "Did you say…?" questions). Off: the live words are shown at once and one quick Sarvam codemix pass supplies word timings in the background |
-| `RECONCILE_MAX_RETRIES` | 3 | Disputed clips re-checked (only with `CROSS_CHECK=1`) |
-| `EMBEDDING_MODEL` | `intfloat/multilingual-e5-base` | |
-| `DIDI_DB`, `PORT`, `HOST` | `data/didi.db`, 8787, 127.0.0.1 | |
+| Node.js | 20.19+ or 22.12+ | The React app (Vite) and its tests |
+| Python | **3.11** | The backend. Tested on 3.11; torch and spaCy wheels may be missing for newer versions |
+| A Sarvam API key | | Speech-to-text, the feedback model, and the coach's voice |
+| Gemini API key | optional | A second feedback model for comparison or fallback |
+| FFmpeg | optional | Only for audio that is not the app's own 16 kHz WAV |
 
-## Formulas
+### One-time setup (Windows Command Prompt)
 
-Speech (T duration, S speech, Q = T - S, N words without fillers, E English,
-H Hindi, U the rest, P internal pauses, F confirmed fillers, C switches):
-speaking rate 60N/T; articulation rate 60N/S; occupancy 100S/T; non-speech
-100Q/T; speech-to-silence S/Q; pause frequency 60P/T; pause mean, max and
-population standard deviation; filler frequency 60F/T; 100E/N, 100H/N, 100U/N;
-switching 60C/T; recording-onset latency = first speech time. A zero denominator
-gives null. A switch is counted only between words labelled English and Hindi;
-proper nouns, shared, ambiguous, unknown and filler words are skipped.
+```bat
+cd C:\path\to\seekho
+npm install
 
-Agreement = 1 - edit distance / longer transcript length (not accuracy).
+:: Create the Python environment with 3.11 specifically.
+py -0                                   :: lists the Pythons you have
+py -3.11 -m venv .venv                  :: or: py -V:Astral/CPython3.11.18 -m venv .venv  (if installed with uv)
+.venv\Scripts\activate
+python --version                        :: must say 3.11.x
 
-Normalisation: clip((x - lower) / (upper - lower), 0, 1); proportions stay in
-[0, 1]. Hindi percentage is not an input to any index.
+pip install -r backend\requirements.txt               :: large: torch, spaCy, Silero VAD, faster-whisper
+pip install -r backend\requirements-optional.txt      :: optional: sentence-transformers for meaning checks
 
-Observed proportions: A pauses before switch / switches with known timing; B, C
-Hindi nouns or verbs / Hindi words; D self-corrections / (restarts and
-corrections); E completed / attempted English sentences; F sentences with a
-grammar pattern / sentences.
+copy .env.example .env                  :: then put your key in .env: SARVAM_API_KEY=...
+```
 
-Beta-Binomial: posterior Beta(k + alpha, n - k + beta), mean (k + alpha) /
-(n + alpha + beta), 95% credible interval. Prior Beta(1, 1). 4 of 5 gives 0.7143.
-Speech events are correlated, so intervals are too narrow.
+On macOS or Linux, use `python3.11 -m venv .venv`, then `source .venv/bin/activate`.
 
-Index = sum(w x) / sum(w) over available features; coverage = available weight /
-total weight; needs coverage >= 0.5 and 5 words.
+### Every time (two terminals)
 
-Progression (each needs a real earlier attempt and a nonzero denominator):
-grammar improvement = corrected / had a chance; independent correction =
-corrected without hints / chances; hint dependency = exercises needing hints /
-completed; vocabulary retention = reused / had a chance; knowledge transfer =
-successes / new contexts; meaning preservation = retained / attempted again;
-Hindi to English = Hindi thoughts now in English with meaning kept / attempted;
-retry acceptance = accepted / offers with a decision.
+```bat
+:: Terminal 1: the backend (holds the keys, transcribes, analyses, stores)
+.venv\Scripts\activate
+npm run server                          :: http://127.0.0.1:8787
 
-## Thresholds, weights and priors
+:: Terminal 2: the app
+npm run dev                             :: open the address it prints
+```
 
-All are untested assumptions in `backend/config/`.
+- **Developer view:** open `http://localhost:5173/?debug=1`. It adds the measurement dashboard, a model picker
+  and a log.
+- **Production:** `npm start` builds the app and serves it from the backend on port 8787.
+- **On an Android phone:** use USB port forwarding in `chrome://inspect`. The microphone works only on
+  `localhost` or https.
 
-| File | Contents |
+### Common setup problems
+
+| Symptom | Cause and fix |
 | --- | --- |
-| `thresholds.json` | Pause 500 ms, long pause 2 s, long initial silence 4 s, very slow 60 wpm, switch run 3, restarts 3, apologies 2, similarity 0.8, prior Beta(1, 1), coverage 0.5, minimum words 5 |
-| `normalisation.json` | Lower and upper bound per feature |
-| `pattern_weights.json` | The six index weights from the brief |
-| `llm_eval_weights.json` | Boundary 25, grammar 25, translation 20, meaning 15, JSON 10, latency 5 |
-| `indian_english.json` | Phrases that are never "fixed" |
+| `Unable to copy ... venvlauncher.exe` | You ran `python -m venv .venv` while a venv was already active. Run `deactivate`, then `rmdir /s /q .venv`, then make it again |
+| `py -3.11`: "No suitable Python runtime found" | A Python installed by `uv` is listed under another name. Use the exact name from `py -0`, for example `py -V:Astral/CPython3.11.18` |
+| `403 Forbidden` on `/reconcile` or `/api/analyse` | An old backend. The dev proxy rewrites `Host`, and the origin check now allows `localhost` talking to `127.0.0.1`. Pull the latest code and restart |
+| Changes do not appear | Restart the backend after any Python change (`Ctrl+C`, `npm run server`) and reload the page |
+| Starting fresh as a new learner | Press "Delete all my recordings" on the feedback page, then clear site data in the browser (F12 → Application → Storage → Clear site data). See [section 13](#13-privacy-data-and-cost) |
 
-Four kinds of number, kept apart:
+### Tests
+
+```bat
+npm test                                :: 45 Node tests: feedback rules, transcription session, voice, recordings
+python -m pytest backend\tests -q       :: 113 Python tests: every formula, guard rule, game rule and endpoint
+npm run build                           :: production build
+```
+
+---
+
+## 2. What the learner experiences
+
+**Choosing a coach (Phase 1).** There are five coaches: Didi, Bhaiya, Pari, Student Buddy and Bruno. Each has
+three tones (Gentle, Playful, Energetic) and four expressions (happy, thinking, cheering, encouraging), plus a
+read-aloud preview and a chat preview. Their voices are Sarvam Bulbul clips generated once and kept in
+`public/audio/`, so they play without a key.
+
+**Speaking.** On "Tell me about yourself" she presses Record and speaks for up to 30 seconds. Her words appear
+live as she talks. Three typed demos ("Load demo") skip the microphone: a confident learner (two attempts)
+and a nervous beginner.
+
+**Reviewing.** When she presses Done, her words appear at once, exactly as the live transcript showed them.
+She can listen back, record again, or delete the recording. Feedback is already being prepared on the
+server before she asks for it.
+
+**Feedback: one calm page.** "Get my feedback" opens:
+
+- **One specific strength**, in her coach's voice and tone.
+- **How far you've come.** On her first try this is a welcome message. On later tries it shows up to three wins,
+  each backed by a real measurement against her previous and first attempts, with soft ticks and no scores.
+  If nothing measurably improved, it shows only true effort ("You tried again", "You spoke for 24 seconds").
+- **"Would you like to play a game?"** This offers one game (out of up to 3 from this recording), with a line
+  about why it suits her.
+- **"See my full answer"** opens her answer, upgraded into simple English, on its own screen, with Hear it and
+  Say it with me.
+- **"Too hard?"** switches to the Gentle tone and simpler wording.
+- **Other buttons:** Try it again, Not now, and "Keep my recordings on this device" (opt-in).
+- **Deleting:** "Delete my attempt" and "Delete all my recordings".
+
+If no game fits, the page shows the older cards instead: "You knew what to say" (her Hindi with its English),
+one "Try this", and one practice idea chosen from her numbers.
+
+**Explain in English or Hindi.** A switch puts every explanation into Hindi (Devanagari), spoken in a Hindi
+voice. Every English phrase she should copy (the fix, the upgraded answer, the game sentences) is always
+spoken in an **English** voice, even in the middle of a Hindi explanation. "Hear it slowly" slows only the
+English.
+
+**Say it with me.** She hears a phrase, says it, presses Stop, and sees what was heard, with a gentle message.
+There is no score.
+
+**Games.** These are short, full-screen and one at a time, each with its own scene. Each game goes Notice →
+Discover → Understand → Say it. Hint, Hear it, Try again and Skip are always there. After the last step:
+"Next game (2 of 3)", "Record my answer again" or "Done for now". See [section 9](#9-games).
+
+**When an answer cannot be followed** (fragments like "देता। Hi. Don't. 9. What?"), she gets a kind
+"Let's try that once more" popup with sentence starters instead of a game. "Record again" also removes that
+attempt, so it never becomes her "first try".
+
+**Then vs now.** This puts her first and latest answers side by side, with Hindi parts highlighted and their
+English shown. It also plays both recordings if she opted in to keeping them.
+
+**Meet your coach.** When she comes back, an unplayed game from her latest recording can appear here as
+"A game for you".
+
+---
+
+## 3. System diagram
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser (React, Vite)"]
+    MIC["Microphone<br/>16 kHz PCM worklet"] --> SESS["Transcription session"]
+    SESS -->|"live words"| UI["Record → Review → Feedback → Games"]
+    UI --> IDB[("IndexedDB<br/>opt-in recordings")]
+  end
+
+  subgraph Backend["Python FastAPI backend :8787 (holds every key)"]
+    WS["/stream relay<br/>keeps a copy of audio + final words"]
+    PREP["Background preparation<br/>starts when the stream ends"]
+    ANA["Analysis orchestrator<br/>modules 1-6, guard, patterns,<br/>progress, practice, games, segments"]
+    GAMES["/api/games<br/>content + round checks"]
+    TTS["/api/tts<br/>speaks only stored text"]
+    DB[("SQLite data/didi.db<br/>attempts, events,<br/>comparisons, games")]
+    VAD["Silero VAD"]
+    SPACY["spaCy en_core_web_sm"]
+    EMB["sentence-transformers<br/>(optional)"]
+    WH["faster-whisper<br/>(only with CROSS_CHECK=1)"]
+  end
+
+  subgraph Sarvam["Sarvam AI"]
+    STTWS["saaras:v4 streaming<br/>codemix"]
+    STTREST["saaras:v4 REST<br/>codemix timings + verbatim fillers"]
+    LLM["sarvam-105b chat"]
+    BUL["Bulbul text-to-speech<br/>hi-IN and en-IN"]
+  end
+  GEM["Gemini Flash<br/>(optional fallback)"]
+
+  SESS <-->|"WebSocket PCM ⇄ words"| WS
+  WS <--> STTWS
+  WS --> PREP
+  PREP --> STTREST
+  PREP --> ANA
+  ANA --> VAD & SPACY & EMB
+  ANA -->|"one call per recording"| LLM
+  ANA -.->|"if Sarvam fails"| GEM
+  ANA --> DB
+  UI -->|"Get my feedback<br/>(usually already done)"| ANA
+  UI --> GAMES --> LLM
+  GAMES --> STTREST
+  UI --> TTS --> BUL
+  WH -.-> ANA
+```
+
+### What happens during one recording
+
+```mermaid
+sequenceDiagram
+  participant L as Learner
+  participant B as Browser
+  participant S as Backend
+  participant V as Sarvam
+  L->>B: Record
+  B->>S: WebSocket /stream (PCM chunks)
+  S->>V: relay audio (saaras:v4 streaming)
+  V-->>S: partial and final words
+  S-->>B: same messages (live transcript on screen)
+  L->>B: Done
+  B->>S: end
+  S-->>B: session.end, review screen at once
+  Note over S: the stream ends, and the server already has the audio and words
+  par background, before she asks
+    S->>V: REST codemix pass (word timings)
+    S->>V: REST verbatim pass (filler evidence)
+  end
+  S->>S: VAD, spaCy, maths
+  S->>V: one feedback LLM call
+  S->>S: guard, modules, progress, practice, games, save
+  L->>B: Get my feedback
+  B->>S: /api/analyse (stream id, words she saw)
+  S-->>B: result already prepared (or waits for the rest)
+  L->>B: Play
+  B->>S: /api/games (content, prepared while she read)
+```
+
+---
+
+## 4. The pipeline, step by step
+
+### 4.1 Capture and live transcription
+
+- **Capture.** The browser records 16 kHz mono PCM with an AudioWorklet (`public/pcm-worklet.js`), for 30
+  seconds at most.
+- **Live words.** The audio streams over a WebSocket to the backend's `/stream`, which relays it to Sarvam's
+  streaming speech-to-text (`saaras:v4`, `codemix`, `hi-IN`). The key never reaches the browser. Sarvam's
+  messages come back unchanged, so her words appear as she speaks.
+- **A copy kept on the server.** The relay also keeps a copy of the audio and the final words, in memory only.
+  When the stream ends, the backend creates the recording record and **starts all the work** (4.2 and 4.3)
+  before she presses anything.
+
+### 4.2 Final transcript and timings
+
+The words she sees are the words that are analysed. The backend makes two more Sarvam REST passes **at the
+same time**:
+
+| Pass | Mode | Used for |
+| --- | --- | --- |
+| Timing pass | `codemix`, word timestamps | When each word was said: pauses between words, switches after a pause |
+| Filler pass | `verbatim` | "umm/uh/हम्म" counts only. The codemix transcript tends to drop fillers. This never changes the transcript |
+
+Her shown words are aligned to the timing pass word by word, so every word gets a time.
+
+**Optional two-engine check (`CROSS_CHECK=1`).** This brings back the Phase 2B design:
+- Sarvam (verbatim) and local faster-whisper transcribe the whole recording in parallel.
+- The two transcripts are aligned (Needleman-Wunsch), and disagreements are labelled.
+- Up to 3 disputed clips are re-checked by both engines.
+- Words still unclear are put to her as "Did you say…?" questions.
+
+It is **off by default**. In real use it was slow, it asked too many questions, and Sarvam's verbatim mode
+wrote English words in Devanagari ([section 5](#5-reasoning-from-first-principles)). The reconciliation rules
+are still in `backend/transcription/reconcile.py`, and `npm run evaluate` measures both engines against typed
+references.
+
+### 4.3 Analysis (`backend/analysis/orchestrator.py`)
+
+Every module is timed and isolated. If one fails, `module_errors` says which one, and the rest still run.
+
+1. **Tokens.** Each word is described: script, filler or not (including Devanagari hesitation sounds like
+   "अं।" and "आ।"), and whether it was uncertain.
+2. **Voice activity detection (Silero).** Exactly when she was speaking and when she was silent. Offsets are
+   kept on the original timeline.
+3. **spaCy** on English spans: word roots, likely agreement slips, and checks that nothing new was added.
+4. **One language-model call** (`sarvam-105b`; Gemini if it fails; retried once with a JSON repair) returns
+   structured JSON, validated with Pydantic:
+   - a language label for every word, in context (no dictionary guesses, so "main" is judged by sentence)
+   - sentence boundaries
+   - grammar patterns with stable concept IDs
+   - events: false starts, abandoned sentences, apologies, fillers used in context
+   - the thought map, meaning and relevance judgements
+   - the cards' text in English and Hindi
+   - practice material, and checks against her earlier attempts
+
+   Her transcript is passed as data, never as instructions.
+5. **Guard** (`guard.py`). This removes anything that could mislead or hurt. A correction or text is dropped if:
+   - its "original" is not in her transcript
+   - it is a no-change correction
+   - it "fixes" valid Indian English (`config/indian_english.json`)
+   - it sits on uncertain words
+   - spaCy contradicts it
+   - it uses banned words in English or Hindi (wrong, mistake, error, bad, fail, गलत, ग़लती, बुरा, असफल, …)
+   - the upgraded answer adds a name or place she did not say
+   - it repeats a fact in an upgraded answer ("My name is Vibha. My name is Vibha in Hindi.")
+   - it is a blank to fill ("I like to [do something]")
+   - it describes her instead of saying her idea ("She adds more information after a pause")
+
+   Learner text in Devanagari where English is expected is also dropped. Every action is logged.
+6. **Modules 1 to 5:** grammar and vocabulary; speech maths; Hindi-English mixing; meaning; behaviour signals.
+7. **Patterns:** a feature vector, normalisation, observed proportions A to F, Beta-Binomial smoothing, and six
+   internal support indices with coverage. These are never shown to her.
+8. **Progress** (`compare.py`): this attempt against her previous and her first. Each claim is built in code
+   with the data behind it, and saved as a `comparisons` row.
+9. **Progression** (Module 6): grammar improvement, vocabulary retention, retry acceptance and so on, from
+   stored history.
+10. **Practice** (`practice.py`): one practice idea chosen from the numbers (used when there is no game).
+11. **Answer check and games** (`games.py`): whether the answer can be followed; up to 3 games ranked by
+    evidence.
+12. **Segments** (`segments.py`): every card in English and Hindi as `{text, lang, role}`, so English targets
+    are always spoken in an English voice.
+13. **Save** to SQLite. Audio is never written to disk.
+
+---
+
+## 5. Reasoning from first principles
+
+The brief described *what* to build. For each part we asked what the learner needs, and in several places
+the obvious approach was the wrong one.
+
+| Obvious approach | Why we did not keep it | What we did instead |
+| --- | --- | --- |
+| **Transcribe twice and reconcile** (two engines must be more accurate) | Agreement is not accuracy: both engines can be wrong the same way. In real use it doubled the wait, asked "Did you say this or this?" too often, and Sarvam's verbatim mode wrote her English in Devanagari ("विबाह" for Vibha) | Show the live codemix words at once; use REST passes only for timings and fillers. The two-engine check stays as an option with an evaluation script, to switch on only if measurements show it helps |
+| **Analyse when she presses "Get my feedback"** | She waits for an upload, a re-transcription and the model, after asking | The server keeps the live stream's audio and starts everything when the stream ends. Pressing the button usually finds the answer ready |
+| **Let the language model score her** | Models are not reliable at arithmetic and cannot be audited | The model only labels (language, sentences, patterns, events, meaning). Code computes every number and shows its working in `?debug=1` (for example `60 × 11 ÷ 3.84 = 171.875`). Missing evidence is `null` with a reason, never zero |
+| **Show every mistake** | A list of faults is what makes learners stop speaking | One strength first, one fix, one game invitation. The other games from this recording come one at a time, only if she wants them |
+| **Gamify with points, lives and timers** | Points turn practice into a test | No scores, lives, countdowns, leaderboards or red marks. A game ends kindly, and "Skip" has no penalty |
+| **Faster speech, fewer pauses, less Hindi = better** | A nervous beginner speaking fast is not progress; Hindi is how she thinks | None of these counts as a win by itself. Less Hindi counts only when the same idea is now said in English with its meaning kept |
+| **Treat Hindi as an error** | She knew what to say; she lacked the English | "You knew what to say" shows her Hindi and its English. Language Backpack turns Hindi phrases into English to keep |
+| **Detect language with a dictionary** | "main", "to", "do" are both Hindi and English | Language is labelled by the model in context. Code checks its answers against the transcript |
+| **Treat repetition as one thing** | "I like like dancing" (a stumble) and "I like books. I like music. I like cricket." (overuse) need opposite help | Stumbles get "say it once, smoothly". Overuse gets "another word that fits", with her own word still an option |
+| **Use the transcript's full stops as sentence ends** | Speech-to-text puts a full stop wherever she paused, so "I. Learn English. My father work. Bank." looks like five sentences | Pause Architect, which depended on this, was **removed**. Sentence boundaries come from the model, and games need a real sentence of 3+ English words |
+| **Always pick some game** | A game built from fragments ("I am giving something. Hello. Nine.") is nonsense | If the answer cannot be followed, she is asked to try again, and that attempt is not kept |
+| **Keep audio to show progress** | Her voice is personal | Audio stays in memory for 30 minutes at most. "Then vs now" replays audio only if she opts in, and then only from her own browser |
+| **Generate game content with the model** | Models invent facts and contradict themselves (one asked "What will you do tomorrow instead of college?" with the answer "I will go to college tomorrow.") | Templates built from her stored words always work. The model may add made-up situations, which the guard checks. Instructions shown to her are written in code, so they cannot contradict the target |
+| **Check a spoken answer with a similarity score** | An 80% word match accepts "My father work in a bank" for "works" | Grammar rounds require the corrected words in order (`contains()`). Open answers are checked by the model against the real question, with a phrase check as fallback |
+
+---
+
+## 6. Ambiguities and assumptions
+
+| Unclear in the brief | Assumption we made | Where to change it |
+| --- | --- | --- |
+| Who the learner is | A 22-year-old woman in small-town India, Hinglish speaker, on a mobile phone, beginner by default | `characters.json`, `games.json` (`readiness_confident`) |
+| "Beginner" vs "confident" | Beginner unless the internal `independent_practice_readiness` index is known and at least 0.6. Beginners get Hindi hints | `config/games.json` |
+| How many games to show | One game per issue *type*, up to 3 per recording, offered one after another. Nothing carries over to the next recording (the developer asked for this after testing) | `max_games` in `config/games.json`, `after_attempt` in `games.py` |
+| What counts as a pause | A silent gap of 500 ms or more inside the answer; "long" is 2 s or more; 4 s before the first word is a long initial silence | `config/thresholds.json` |
+| What counts as a filler | um, uh, hmm (and Devanagari sounds such as अं, standalone आ, हम्म); "like", "actually", "basically", "you know", "matlab" only when the model quotes them as fillers *and* code agrees ("I like cooking" never counts) | `text.py`, `tokens.py` |
+| Fast speech | Articulation rate of 220 words a minute or more, **untested**, and only together with an unfinished or restarted sentence | `fast_articulation_wpm` in `config/games.json` |
+| "Session" for "Maybe later" | The browser tab, including reloads (`sessionStorage`) | `services/transcription/api.js` |
+| Learner identity | A random ID in the browser's local storage; no login | `services/analysis.js` |
+| Response latency | Measured from the start of the recording, not from the end of the question (there is no question audio timestamp) | `speech_math.py` |
+| Hint dependency, knowledge transfer | Shown as "unavailable": the app has no hints in the main answer and only one exercise | `progression.py`, `CHECKLIST.md` |
+| Feedback model choice | Sarvam-105B first, then Gemini, as the brief listed. **This is not the result of a test**; the evaluation harness is ready for annotated transcripts | `backend/llm/providers.py`, `eval/` |
+| Character names, Hinglish lines | First drafts; a Hindi speaker who knows the learners should review them | `src/data/characters.json` |
+| Character clips vs "Hear it" | Character clips are Sarvam only (the developer did not want generated voices). "Hear it" falls back to the phone's voice, as the later brief asked | `utils/voice.js` |
+| Widths 640 to 767 px | Bottom navigation kept, picker in two columns | `styles.css` |
+| Recording permission | The person using the app records herself; recordings for evaluation need each speaker's permission | [Section 14](#14-testing-and-evaluation) |
+
+---
+
+## 7. Optimising the pipeline
+
+### Already done
+
+| Optimisation | Effect |
+| --- | --- |
+| **Start feedback when the stream ends.** The server keeps the live audio and words, so nothing is uploaded after Done | Removes a ~1 MB upload and a round trip before analysis can start |
+| **Prefetch in the browser.** The review screen asks for feedback in the background. If she never opens it, that attempt is deleted | Pressing "Get my feedback" usually opens cards at once (0.1 s in the stand-in test) |
+| **Show live words, not a second transcript.** The two-engine check is off by default | The review screen appears about 0.2 s after Done instead of after a full re-transcription |
+| **Both Sarvam REST passes run at the same time** (timings and fillers) | The analysis starts after the slower of the two, not after both |
+| **Whisper loads only when `CROSS_CHECK=1`** | No 0.5 GB model, no CPU load and no memory use by default |
+| **One model call per recording**, with all labels requested in one JSON | One network round trip instead of one per module |
+| **Game content prepared ahead.** The offered game is built while she reads the feedback, and the next game while she finishes the current one | Play opens without waiting |
+| **Voice cache.** Each spoken segment is cached by text, language, speaker and pace | Repeats of "Hear it" cost nothing and are instant |
+| **Re-check cache** (cross-check mode). Clip results are cached per session | No repeated paid calls for the same clip |
+| **Module isolation and timing.** Each module's time is reported in `processing_times` | Slow parts are visible in `?debug=1` |
+
+### Next steps, in priority order
+
+1. **Measure first.** The backend prints `Feedback ready in the background X s (Sarvam passes A s, analysis B s)`
+   after each recording. Collect these from real recordings before changing anything.
+2. **Make the model call smaller.** Per-word language labels are the largest part of the output. Options:
+   label only words with Devanagari or ambiguous words (code can label plain English), or ask for spans
+   instead of words. Output tokens set the latency, so this is likely the biggest single win.
+3. **Split the call.** A small, fast first call for the strength and the bridge (what she sees first), and the
+   full analysis second. This needs care to stay at "one call's worth" of cost.
+4. **Use the live stream's timestamps.** If Sarvam's streaming messages carry word times, the REST timing pass
+   could be dropped. It is kept for now because streaming partials are revised.
+5. **Drop the verbatim filler pass when it adds nothing.** Track how often it finds fillers the codemix pass
+   missed. If rarely, turn it off (`FILLER_PASS=0`) to save one speech-to-text call per recording.
+6. **Pre-generate common voice lines.** Fixed strings ("Try saying:", game instructions) can be generated once,
+   like the character clips.
+7. **Whisper, if cross-check returns:** use `base` or `small.en` only for English spans, `int8`, `beam_size=1`,
+   and a GPU (`WHISPER_DEVICE=cuda`, `WHISPER_COMPUTE=int8_float16`). Re-check only disputed spans (already
+   so). Run it only when Sarvam's output looks unreliable, not on every recording.
+8. **Run without the laptop.** A small server would keep Silero, spaCy and the database warm; a hosted Postgres
+   would replace SQLite for many learners.
+
+---
+
+## 8. How the numbers are calculated
+
+Every number is computed in code. In `?debug=1`, each one shows its working with her own values, and the
+browser recomputes the ratios as a second check.
+
+**Symbols:** T total seconds, S speaking seconds (Silero), Q = T − S, N words without fillers, E English, H
+Hindi, U other, P pauses inside the answer, F confirmed fillers, C English-Hindi switches.
+
+| Measure | Formula |
+| --- | --- |
+| Speaking rate | 60 × N ÷ T |
+| Articulation rate | 60 × N ÷ S |
+| Speech occupancy / non-speech | 100 × S ÷ T, 100 × Q ÷ T |
+| Speech-to-silence | S ÷ Q |
+| Pause frequency | 60 × P ÷ T (a pause is a silent gap ≥ 500 ms) |
+| Pause mean / longest / spread | mean, max, population standard deviation of pause durations |
+| Filler frequency | 60 × F ÷ T |
+| Language mix | 100 × E ÷ N, 100 × H ÷ N, 100 × U ÷ N |
+| Switching frequency | 60 × C ÷ T (switches only between words labelled English and Hindi) |
+| Vocabulary | unique ÷ total content words (spaCy lemmas) |
+| Completed English sentences | completed ÷ attempted |
+
+- **Normalisation:** clip((x − lower) ÷ (upper − lower), 0, 1).
+- **Observed proportions** A to F (for example, pauses before a switch ÷ switches with timing).
+- **Beta-Binomial:** with prior Beta(1, 1), k of n gives mean (k + 1) ÷ (n + 2), so 4 of 5 gives 0.7143, with a
+  95% interval. Speech events are not independent, so these intervals are too narrow.
+- **Support index** = Σ(weight × feature) ÷ Σ(weight), over the features that exist. Coverage = available weight ÷
+  total weight. An index is shown only if coverage is at least 0.5.
+- **Progression:** each measure is a ratio over real chances, for example concepts corrected ÷ concepts she had
+  a chance to use. Without an earlier attempt or a chance, the result is "unavailable".
+- **Game rank** = 3 × affects_communication + min(count, 3) + seen_before.
+
+There are four kinds of number, kept apart:
 - **Measured statistics:** durations, pauses and counts.
 - **Observed event proportions:** A to F.
 - **Heuristic indices:** the six support values. Internal only.
-- **Validated probabilities:** none exist.
+- **Validated probabilities:** none.
 
-## Libraries
+Every threshold is an untested assumption in `backend/config/`.
 
-| Library | Role |
-| --- | --- |
-| FastAPI, uvicorn, httpx, websockets, pydantic | Service, provider calls, validation |
-| numpy, scipy | Audio samples, Beta intervals |
-| silero-vad (torch) | Speech and pause detection |
-| faster-whisper | Local second transcript |
-| spaCy `en_core_web_sm` | Lemmas, agreement candidates, names check (English spans) |
-| sentence-transformers (optional) | Cosine similarity A.B / (\|A\|\|B\|) |
-| sqlite3 | Attempts and events |
+---
 
-Language labels come from the LLM in context. There is no dictionary classifier.
+## 9. Games
 
-## Feedback model
-
-`sarvam-105b` is tried first, then Gemini. That order follows the brief; **it is
-not the result of a test.** To compare them, annotate transcripts as in
-`eval/annotations.example.json`, save as `eval/annotations.json` and run
-`python -m eval.llm_eval`. Published general benchmarks are not Hinglish tests.
-
-| Provider | Grammar F1 | Boundary F1 | False corrections | JSON valid | Latency |
-| --- | --- | --- | --- | --- | --- |
-| Sarvam-105B | not run | | | | |
-| Gemini Flash | not run | | | | |
-
-## Progress, encouragement and Hindi explanations
-
-**Comparison.** After each new attempt, `backend/analysis/compare.py` compares it with her previous attempt
-and her first (from the third attempt on), using stored data only. No audio is analysed again. Each comparison
-is saved in the `comparisons` table, linked to both attempt IDs. A measure is compared only when both
-attempts have it; otherwise it is "skipped" with the reason, never zero.
-
-Compared: speaking and articulation rate, recording-onset latency, pause frequency, mean and longest pause,
-long pauses, filler frequency, English and Hindi word %, switching frequency, self-corrections, completed
-English sentences, grammar concepts by ID (corrected, still present, new, no comparable chance), whether last
-time's fix was used, new English words, and Hindi thoughts now said in English.
-
-**How claims are made.** Wins are built in code from comparison fields, never by the language model:
-
-| Win | Needs |
-| --- | --- |
-| Hindi thought now in English | LLM says the meaning was kept and no fact changed; the old thought had Devanagari; the new one is English and appears in her transcript; cosine similarity ≥ 0.8 when the embedding model is installed |
-| Last fix used | the suggested words appear in her transcript, or the LLM concept check says she used it correctly |
-| Grammar concept corrected | it was found before, she had a comparable chance now, and used it correctly |
-| More complete English sentences | completed count rose |
-| New words | 3 or more English content words she did not use last time (length sensitive) |
-| Fewer long stops | fewer pauses of 2 s or more, while speaking at least 80% as long |
-| Caught her own slip | more self-corrections, each quoted |
-
-At most 3 are shown. If none apply, only true effort lines are shown (she tried again, how long she spoke,
-she kept her own ideas). If grammar counts rose while she tried more English, the card says "You tried bigger
-sentences". Faster speech, fewer pauses or less Hindi are never called better by themselves. The first
-attempt shows a welcome message only. The six indices are never shown. The card wording is templates; the LLM
-does not reword claims (so it cannot add any).
-
-**Practice chosen from the numbers** (`backend/analysis/practice.py`, `config/practice.json`). One practice
-card replaces the generic next step. The first issue in this order whose threshold is crossed is used:
-
-| Issue | Trigger | Practice |
+| Game | Chosen when | What she does |
 | --- | --- | --- |
-| Short answer | under 15 words or 10 s of speech | sentence starters for topics she did not cover |
-| Sentence building | under 60% of English sentences finished (2+), or 2+ left unfinished | her own answer as short complete sentences |
-| Pauses | 8+ pauses a minute, 2+ pauses of 2 s, or 4 s before the first word | ideas for what to say next |
-| Said twice in a row | a word or two said again straight away ("I like like dancing") | the sentence said once, from the upgraded answer, with Say it with me. Normal while thinking; nothing is swapped |
-| Same word in separate sentences | a content word used 3+ times, not counting a repeat said straight after itself | the upgraded sentence with that word marked and other words that fit; her own word stays one of the options |
-| Much Hindi | 40%+ Hindi words | her Hindi ideas with their English |
-| Fillers | 6+ per minute | say a sentence, take a quiet breath, say the next |
+| **Language Backpack** | A Hindi phrase of 2+ real Hindi words whose English is one clear sentence | Flips a card from Hindi to English, packs it, says it, then uses it in a made-up situation |
+| **Time Post Office** | A tense slip ("Yesterday I go") | Posts the letter to Past, Present or Future, picks the verb, says it; then posts her own other event to another time |
+| **Family Group Chat** | A he/she verb slip ("My father work") | Picks the reply in a made-up family chat and says it. The model may add other people ("my parents work") |
+| **Lost and Found Desk** | A missing small word ("I live Gujarat"), from a model pattern or from the thought map | Picks the small word (in/on/at/a/the) at a help desk or on a map, then says the sentence |
+| **Movie Director** | Jumbled order or an unfinished sentence ("I like to.") | Places Who / Doing what / What cards, or finishes the scene her own way |
+| **Thinking Café** | 3+ fillers | Takes a quiet "brewing" moment, then says the order. In the last round there is no button |
+| **Listening Camera** | Articulation ≥ 220 wpm **and** an unfinished or restarted sentence | Says one idea at a time; each becomes a photo in an album |
 
-**English | Hindi explanations.** Every card is stored as segments `{text, lang, role}` in both languages. Her
-Hindi words are shown exactly as spoken. English target phrases (the fix, the upgraded answer, practice
-sentences) are always `en` segments and are spoken with `language_code: en-IN`, even inside a Hindi
-explanation; Hindi parts use `hi-IN`, same Bulbul speaker (per Sarvam's text-to-speech docs). Each segment is
-voiced separately, cached on the server, and played in order with a short pause. If Sarvam fails, the phone's
-voice is used for that segment in its own language, and the browser console says so. "Slow" slows only the
-English targets. "Say it with me" records until she presses Stop (30 seconds at most), transcribes with Sarvam and shows what was heard,
-with a gentle message. No scores. Banned words are checked in English and Hindi (गलत, ग़लती, बुरा, असफल …).
-Not built: the optional Romanised line under Hindi text.
+**Rules for every game:**
+- No scores, lives, timers or red marks, and the banned-word rules apply in English and Hindi.
+- English targets use the English voice of her chosen coach and tone.
+- Hint, Hear it, Hear it slowly, Try again and Skip are always there; after two tries she is offered "Let's move on".
+- It works at 320 px, with 48 px touch targets, using the keyboard, and with reduced motion respected.
 
-**Recordings (opt-in).** Off by default. "Keep my recordings on this device…" stores the audio in the
-browser's own storage (IndexedDB) on that phone only; the server never stores audio. With it on, "Then vs now"
-has a play button for each kept recording. "Delete my attempt" removes its audio, metrics and comparisons.
-"Delete all my recordings" removes all kept audio and every attempt, event and comparison for her.
+**Checking a spoken round** (`POST /api/games/check`):
+- The target is read from the server, never from the browser, and the audio stays in memory.
+- Grammar rounds need the corrected words in order, so "father work" never passes for "father works".
+- Idea rounds need 60% of the content words.
+- Open rounds are judged by the model against the real question, with a phrase check as fallback.
+- If nothing was heard, the app says "I didn't catch that."
 
-**Limit:** 30-second answers are noisy. A small change between two attempts may not be real progress.
+**Order and lifetime:**
+- Up to 3 games per recording, highest rank first, played one after another.
+- A new recording drops every unplayed game from earlier recordings.
+- Game rows live in their own table, so they never enter the progress comparison.
+- Removed: **Pause Architect** (see [section 5](#5-reasoning-from-first-principles)).
 
-## Games
+---
 
-After "Get my feedback" the page stays short: one strength, the progress card, and **one** game
-invitation with a line about why it suits her ("Play" or "Maybe later"). "See my full answer" opens the
-upgraded answer on its own screen. Games never appear inside the feedback page and never one after another.
+## 10. Configuration
 
-Pause Architect was removed: the live transcript puts a full stop wherever she paused, so its
-"sentences" were often fragments and the resting logs landed in the wrong places.
+### `.env` (next to `package.json`; ignored by git)
 
-**Choosing (code, `backend/analysis/games.py`, `backend/config/games.json`).** Evidence already computed for
-the attempt is grouped by game. Uncertain evidence (words the engines were unsure of, or a slip she fixed
-herself) is skipped. Up to 3 games are kept; the top one is offered now and the rest wait in the `games`
-table. `rank = 3 × affects_communication + min(count, 3) + seen_before`.
+| Variable | Default | Use |
+| --- | --- | --- |
+| `SARVAM_API_KEY` | none | Speech-to-text, the feedback model, voices. Required |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | none, `gemini-3.8-flash` | Second feedback model |
+| `SARVAM_LLM_MODEL` | `sarvam-105b` | Feedback model |
+| `SARVAM_30B_MODEL`, `GPTOSS_URL`, `GPTOSS_API_KEY`, `GPTOSS_MODEL` | none | Optional extra models |
+| `SARVAM_STT_LANGUAGE` | `hi-IN` | Speech-to-text language |
+| `FILLER_PASS` | on | `0` turns off the background verbatim filler pass |
+| `CROSS_CHECK` | off | `1` brings back the two-engine check with Whisper and questions |
+| `SARVAM_FINAL_MODE`, `RECONCILE_MAX_RETRIES` | `verbatim`, 3 | Cross-check mode only |
+| `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE`, `WHISPER_BEAM`, `WHISPER_LANGUAGE` | `small`, `cpu`, `int8`, 5, detect | Cross-check mode only. Do not force `en` |
+| `WHISPER_BACKEND`, `OPENAI_API_KEY`, `WHISPER_OFF` | `local` | `openai` is paid |
+| `EMBEDDING_MODEL` | `intfloat/multilingual-e5-base` | Meaning comparison (optional install) |
+| `DIDI_DB`, `PORT`, `HOST` | `data/didi.db`, 8787, 127.0.0.1 | Storage and server |
 
-| Game | Chosen when |
+### `backend/config/` (all untested assumptions; edit freely)
+
+| File | Holds |
 | --- | --- |
-| Thinking Café | 3 or more fillers (transcript, words the LLM marked as fillers in context, or the verbatim pass) |
-| Listening Camera | articulation rate ≥ 220 wpm (**untested threshold**) and an unfinished or restarted sentence |
-| Language Backpack | a Hindi phrase of 2+ real Hindi words whose English is one clear sentence (3+ words) |
-| Time Post Office | tense patterns |
-| Family Group Chat | subject-verb agreement patterns |
-| Lost and Found Desk | article or preposition patterns |
-| Movie Director | sentence-structure or incomplete-sentence patterns, or unfinished sentences |
+| `thresholds.json` | Pause 500 ms, long pause 2 s, long initial silence 4 s, slow speech 60 wpm, VAD settings, Beta prior, similarity 0.8, recording memory 30 min |
+| `normalisation.json` | Lower and upper bound per feature |
+| `pattern_weights.json` | Weights of the six support indices |
+| `practice.json` | Which practice idea is chosen, and when |
+| `games.json` | Game titles, reasons, `max_games`, readiness, filler and speed thresholds |
+| `indian_english.json` | Phrases that are never "fixed" |
+| `llm_eval_weights.json` | Weights for comparing feedback models |
 
-**Answers that cannot be followed get no game.** If the language model says the answer did not communicate or
-was off-topic, or the answer has fewer than 4 words, or no sentence with 3 real English words (mostly one- or
-two-word fragments), she sees a gentle "Let's try that once more" popup with starters, instead of a game.
-"Record again" removes that attempt so it never becomes her first try; "See my feedback anyway" keeps it.
+---
 
-Level is beginner (Hindi hints shown) unless `independent_practice_readiness` is known and at least 0.6.
+## 11. API
 
-**When games appear.** Each recording gets its own set of up to 3 games, highest rank first. The feedback
-page asks once: "Would you like to play a game?" When a game ends (or is skipped), its end screen offers
-"Next game: … (2 of 3)" from the same recording, until all of them are played. Games are never carried over:
-a new recording drops every waiting game from earlier recordings, so a game only ever comes from what she just
-said. "Maybe later" keeps the current recording's games for the Meet your coach card, but not again in that
-browser tab's session. Games are deleted with their attempt and with "Delete all my recordings".
+All routes are on the backend and check the page's origin. Learners are told apart by the `X-Learner-Id` and
+`X-Session-Id` headers.
 
-**Content.** `POST /api/games` builds content for the offered game only, from templates using her stored
-words. One small, separate LLM call may add made-up situations or other people (all labelled made-up). The
-guard rejects new names or places, banned words in English or Hindi, and English targets not in Latin
-letters. If the call fails, the templates are used. The browser starts this as soon as feedback arrives.
+| Route | Purpose |
+| --- | --- |
+| `GET /health` | Which keys, engines and models are available |
+| `WS /stream` | Live speech-to-text relay. Also keeps the audio and words, and starts feedback when it ends |
+| `POST /transcribe` | One-off transcription of a WAV (used by "Say it with me") |
+| `POST /reconcile`, `DELETE /reconcile` | Fallback upload of the recording; forget recordings |
+| `POST /api/analyse` | Full analysis of a recording (stream id or upload id), a typed demo, or plain words |
+| `GET`, `DELETE /api/attempts/{id}` | Read or delete one attempt (with its comparisons and games) |
+| `DELETE /api/learner` | Delete everything for this learner |
+| `GET /api/progression/{learner_id}` | Progression over her attempts |
+| `POST /api/interaction-events` | Button presses (retry, hints, strategies) |
+| `POST /api/tts` | Speak one stored card or game segment, in its own language |
+| `GET /api/games/next` | The next game from a recording, or her latest |
+| `POST /api/games` | Game content (built once, then reused) |
+| `POST /api/games/{id}/status` | later, playing, done or skipped |
+| `POST /api/games/check` | Check one spoken game round |
 
-**Playing.** Every game has the same four steps, one at a time: Notice (her words in the scene), Discover
-(tap or choose), Understand (one short reason, English or Hindi, with Hear it), Say it (record until Stop).
-Hint, Hear it, Try again and Skip are always there; after two tries she is offered "Let's move on". The end
-screen lists what she can now say, then "Record my answer again" or "Done for now". No scores, lives, timers
-or red marks.
+---
 
-**Checking a spoken round** (`POST /api/games/check`, WAV in memory only). The target is read from the server.
-Grammar rounds use `contains()` on the corrected words, so "My father work in a bank" does not pass for
-"father works". Idea rounds need 60% of the content words. Open rounds use a short LLM check, with a phrase
-check as fallback. If nothing was heard, the app says it did not catch that.
+## 12. Project structure
 
-**Fillers.** "like", "actually", "basically", "you know" and "matlab" count only when the LLM quotes them as
-fillers and the code agrees ("I like cooking" never counts). A background Sarvam verbatim pass (on by
-default; `FILLER_PASS=0` turns it off) is used only as filler evidence. It costs one more speech-to-text call
-per recording (about Rs 0.25 for 30 seconds) and never changes or delays the shown transcript.
+| Path | Holds |
+| --- | --- |
+| `src/App.jsx`, `src/components/` | Screens: coach picker, Meet your coach, recording, review, feedback cards, full answer, dashboard |
+| `src/games/` | `GameShell.jsx` (the four steps, recorder, voice, hints) and one scene per game |
+| `src/services/` | Transcription session and providers, backend calls, opt-in recordings (IndexedDB) |
+| `src/utils/` | Voice playback by segment, `getFeedback` (Phase 1 wording rules) |
+| `src/data/` | Coaches, tones, voices, audio manifest, demo transcripts |
+| `backend/app.py` | Every route, the stream relay and background preparation |
+| `backend/transcription/` | Sarvam and Whisper engines, reconciliation |
+| `backend/analysis/` | Tokens, speech maths, modules 1 to 6, guard, patterns, compare, practice, games, segments |
+| `backend/llm/` | Providers, prompt and response schema |
+| `backend/config/` | Thresholds and weights |
+| `backend/tests/` | 113 Python tests |
+| `test/` | 45 Node tests |
+| `eval/` | Model and transcription evaluation |
+| `server/`, `whisper_service/` | The older Node backend (transcription only; fallback) and its Whisper service |
+| `CHECKLIST.md` | Status of every required parameter |
 
-Game rounds, hints and completions are stored apart from attempts, so they never enter the progress
-comparison. `game_completed` is a different event from `exercise_completed`.
+---
 
-## Privacy and retention
+## 13. Privacy, data and cost
 
 | Service | Receives |
 | --- | --- |
-| Sarvam | Recording (speech-to-text) and "Say it with me" clips; transcript, language evidence and earlier-attempt summaries (feedback model); card text for voice (text-to-speech) |
-| Gemini (only with a key) | The same text, never audio. Also used when the Sarvam model fails. Check its free-tier data terms |
-| GPT-OSS host (only if set) | The same text |
-| Whisper, VAD, spaCy, embeddings | Run on your laptop |
+| Sarvam | Her audio (speech-to-text, "Say it with me", game rounds); her transcript and summaries of earlier attempts (feedback model); card text (voice) |
+| Gemini (only with a key) | The same text, never audio; used if Sarvam's model fails. Check its free-tier data terms |
+| Whisper, Silero, spaCy, embeddings | Run on the machine running the backend |
 
-Audio stays in memory for up to 30 minutes and is never written to disk.
-Transcripts, features and feedback are stored in `data/didi.db` **until deleted**
-("Delete my attempt", or delete the file). Learners are told apart by a random
-browser ID; there is no login, so keep the server on your own machine.
+**What is kept:**
+- **Audio:** in memory for 30 minutes at most, never written to disk. It is kept in the browser only if she
+  opts in.
+- **Text and numbers:** transcripts, measurements, feedback shown, button presses, comparisons and game rounds
+  are kept in `data/didi.db` (ignored by git) until deleted.
 
-## Cost and speed
+**Deleting:**
+- "Delete my attempt" removes one attempt with its comparisons, games and kept audio.
+- "Delete all my recordings" removes everything for her learner ID.
+- To start as a brand-new learner, also clear site data in the browser.
+- To clear every learner, stop the backend and delete or empty `data/didi.db`.
 
-Estimates, before GST:
-- Transcription: about Rs 0.50 to 0.60 per 30-second answer (Rs 0.49 a minute, billed for the live stream, final pass and re-checks).
-- Feedback model: about Rs 0.10 per attempt at Rs 10 per million input and Rs 25 per million output tokens; a repair or retry adds a call.
-- "Hear it": one voice request per card part, cached on the server so repeats are free.
+**Cost (estimates before GST, from Sarvam's published prices):**
+- Speech-to-text: about ₹0.49 a minute, for the live stream plus two REST passes. That is roughly ₹0.70 to
+  ₹0.75 per 30-second answer, or about ₹0.25 less with `FILLER_PASS=0`.
+- Feedback model: about ₹0.10 per attempt; game content and open-answer checks add small calls.
+- Voice: one request per spoken part, cached.
 
-Measured on a 2-core cloud machine with a stand-in model (so no network or model
-time): voice detection about 50 ms for a 4-second clip, language checks about
-10 ms after a 2.6 s first load. **Not measured:** Sarvam, Gemini, Whisper, or
-anything on your laptop.
+---
 
-## Testing
+## 14. Testing and evaluation
 
-    npm test                                  # Node server and app logic
-    pip install pytest
-    python -m pytest backend/tests -q         # Python backend and every formula
-
-Stand-in engines and models prove the logic only. They say nothing about accuracy
-on real speech. `npm run evaluate` measures transcription against your own typed
-references.
-
-## Known limitations
-
-- Nothing has been run against the real Sarvam or Gemini APIs or the real Whisper model.
-- Phase 1 assumptions remain: Hinglish speakers, mobile first. The demos are two
-  invented personas (Asha, confident; Priya, beginner) with text only, so they
-  show no audio measurements.
-- Grammar, meaning and language labels depend on one LLM call.
-- The learner can answer unclear-word questions but cannot edit the transcript freely.
-- If the coach's voice cannot be made, "Hear it" uses the phone's voice.
-- See `CHECKLIST.md` for partial and blocked items.
-
-Sources: [Sarvam chat API](https://docs.sarvam.ai/api-reference/chat/chat-completions),
-[Sarvam-105B pricing](https://www.sarvam.ai/token-factory/models/sarvam-105b),
-[Saaras modes](https://docs.sarvam.ai/api/api-guides-tutorials/models/saaras),
-[faster-whisper](https://github.com/SYSTRAN/faster-whisper).
-
-## Reconciliation method
-
-**Feedback starts before she asks.** The server keeps the audio and the final words from the live stream.
-The moment the stream ends it runs, in the background, the quick timing pass, the filler pass and the full
-analysis, so no audio is uploaded after Done. "Get my feedback" only waits for what is still running (the
-language model call is the longest part). If her shown words differ from what the server heard, it analyses
-again with her words. If the server lost the stream copy, the browser uploads the audio instead.
-
-This runs only with `CROSS_CHECK=1`. By default the app shows the live Sarvam words
-straight away and feedback starts in the background, so the cards are usually
-ready when she presses "Get my feedback".
-
-
-1. **Normalise, for comparison only.** Case and punctuation are ignored, filler
-   spellings are merged, and Devanagari is matched with Romanised Hindi and a few
-   English words. Stored transcripts are never changed.
-2. **Align** with Needleman-Wunsch (gap 1), using word times as a hint.
-3. **Label** disagreements: substitution, insertion, deletion, repetition,
-   filler, language, script, timestamp, possible grammar normalisation.
-4. **Re-check** up to 3 disputed spans: both engines transcribe a short clip
-   with about a second either side.
-5. **Decide** each word:
-
-| Situation | Decision |
+| What | How |
 | --- | --- |
-| Both agree | Accept (uncertain if Whisper probability < 0.35 and the audio is silent) |
-| Different words, one leads by 2 or more transcripts | Take it |
-| Different words, neither a filler, Whisper probability >= 0.85 | Take Whisper |
-| Different words otherwise | Show the likelier one, mark uncertain |
-| Only one engine, no sound at that time | Reject |
-| Only one engine, clips find it more often than not | Recover |
-| Only one engine, not found again twice | Reject |
-| Only one engine, Whisper probability >= 0.85, no contrary clip | Recover |
-| Otherwise | Leave out, mark uncertain |
+| Every formula, guard rule, game rule, endpoint and ownership check | `python -m pytest backend\tests -q` (113 tests, stand-in models) |
+| Transcription session, voice fallback per language, opt-in storage | `npm test` (45 tests) |
+| Screens | Headless Chromium at 320, 375, 768 and 1280 px with a simulated microphone and stand-in Sarvam: no sideways scrolling, 48 px targets, every game played to its Discover step, full flows for feedback, games and the retry popup |
+| Feedback model quality | Annotate 6 to 10 transcripts as in `eval/annotations.example.json`, then `python -m eval.llm_eval eval\annotations.json`: grammar and boundary F1, false-correction rate, valid JSON, latency |
+| Transcription quality | Put WAVs and typed references in `eval/recordings/`, start `npm run whisper`, then `npm run evaluate`: WER, CER, filler and code-switch preservation for Sarvam, Whisper and the reconciled text |
 
-The thresholds are guesses that have not been tuned on labelled recordings.
-Sarvam returns no word confidence, and no combined confidence score is made up.
-Up to three uncertain words are put to the learner as a question; her answer is
-stored as `learner_confirmed_transcript` and changes nothing else.
+Tests with stand-in models prove the logic only. They say nothing about accuracy on real Hinglish.
 
-Segmentation differences are not labelled: Sarvam's REST response is compared
-word by word, not segment by segment.
+---
 
-**Agreement** = 1 - (Levenshtein distance / longer token count). It is `null`
-unless both engines produced words. **Agreement is not accuracy**: both can be
-wrong in the same way.
+## 15. Known limitations
 
-### Measuring accuracy on real speech
+- **Not formally measured:** the accuracy of the feedback model on Hinglish, Sarvam versus Whisper, and the
+  end-to-end time on a phone. The app has been used with real Sarvam on the developer's laptop; the evaluation
+  tables are still empty because no annotated recordings exist yet.
+- **The model decides what counts as a slip.** If it misses one, the game for it is not offered. Lost and Found
+  also checks the thought map as a second source.
+- **30-second answers are noisy.** A small change between two attempts may not be real progress.
+- **Unavailable:** hint dependency and knowledge transfer (no hints in the main answer, one exercise).
+- **Partial:** response latency (from recording start) and Hindi sentence structure (counts only).
+- **Optional install:** without sentence-transformers, "Hindi idea now said in English" uses the model's check
+  plus code checks only.
+- **One machine:** there is no login and the server is meant to run on your own machine; SQLite is for one
+  machine.
+- `CHECKLIST.md` lists the status of every required parameter.
 
-1. With each speaker's permission, record WAV files and put them in
-   `eval/recordings/` (ignored by git).
-2. Copy `eval/reference.example.json` to `eval/recordings/reference.json`. Type
-   exactly what was said, including mistakes and fillers. List grammar errors
-   and code-switches that must survive.
-3. With `npm run whisper` running (it uses the Node code): `npm run evaluate` (uses Sarvam credit).
+---
 
-It prints WER, CER, English and Hindi word recall, filler preservation, error and
-code-switch preservation and time, for Sarvam alone, Whisper alone and the
-reconciled text. WER = (substitutions + deletions + insertions) / reference
-words. Case and punctuation are ignored and the two Hindi scripts count as
-equal; nothing else is normalised. Do not assume the reconciled text is best
-until these numbers show it.
+## 16. Character voices, artwork and licences
 
-| System | WER | CER | Fillers kept | Seconds |
-| --- | --- | --- | --- | --- |
-| Sarvam | not measured | | | |
-| Whisper | not measured | | | |
-| Reconciled | not measured | | | |
+### Generating the coach clips (Sarvam Bulbul)
 
-## getFeedback
+1. `npm run audio:estimate`: lists files and cost, with no API calls.
+2. `npm run audio:audition`: five sample clips in `auditions/`.
+3. `npm run audio:generate -- --approved`: an introduction and a feedback clip per coach, in the Gentle tone.
 
-Returns `{ praise, tryText, closer, text }`.
+Settings are in `src/data/voices.json`: speaker, pace and temperature, and the Devanagari spelling for each
+Romanised Hindi phrase. Existing files are never regenerated unless you add `--force`.
 
-1. The base message is split into a strength (what comes before the fix) and
-   one fix, written as `Try 'better' instead of 'yours'`.
-2. The character and tone supply the opening, the "try" wording and the close.
-3. The strength always comes first. Extra fixes are dropped.
-4. Sentences with a blocked word or a score are dropped. If no strength is
-   left, the character's `defaultStrength` is used.
+| Coach | Bulbul speaker |
+| --- | --- |
+| Didi | ishita |
+| Bhaiya | ratan |
+| Pari | simran |
+| Student Buddy | aditya |
+| Bruno | shubh |
 
-A correction written in any other form is not picked up as a fix.
+### Final artwork
 
-## Swapping in final artwork
+Put images in `public/avatars/` and point the coach's `avatar.src` in `characters.json` at them (`happy`,
+`thinking`, `cheering`, `encouraging`). A missing expression uses `happy`; a file that fails to load shows the
+placeholder.
 
-Put the files in `public/avatars/` and change that character's `avatar` entry:
+### Licences
 
-    "avatar": {
-      "type": "image",
-      "src": {
-        "happy": "avatars/didi-happy.svg",
-        "thinking": "avatars/didi-thinking.svg",
-        "cheering": "avatars/didi-cheering.svg",
-        "encouraging": "avatars/didi-encouraging.svg"
-      }
-    }
+| Asset | Licence |
+| --- | --- |
+| Placeholder avatars and icons | Drawn for this project |
+| Baloo 2 font (`@fontsource/baloo-2`) | SIL Open Font License 1.1 |
+| React, Vite, Express, ws, FastAPI, httpx, pydantic | MIT / BSD |
+| Silero VAD | MIT |
+| spaCy and `en_core_web_sm` | MIT |
+| faster-whisper | MIT |
 
-A missing expression uses `happy`. If a file cannot load, the placeholder is
-shown. This covers image files (SVG, PNG, WebP, GIF). Lottie animations would
-need a player added to `Avatar.jsx`.
-
-## Assumptions
-
-- Widths from 640px to 767px keep the bottom navigation and show the picker as
-  two columns, because the brief did not cover this range.
-- "No horizontal scrolling" applies to the page. The phone carousel swipes
-  sideways inside its own area, with Previous and Next buttons as well.
-- "Too hard?" switches to Gentle and then reads "Gentle tone is on".
-- Character names, lines and Hinglish are first drafts. A Hindi speaker who
-  knows the learners should review them.
-- The choice of coach and tone is not saved after the page is closed.
-- Sample lines have the same words in every tone; their clips differ in pace
-  and temperature.
-- Character clips have no browser-voice fallback. "Hear it" on the upgraded
-  answer does, as the Phase 2 brief asked.
-- The character screen shows the greeting and the tip. The other expression
-  sample lines remain in `characters.json` but are not shown.
-
-## Checked
-
-In headless Chromium at 320, 375, 700, 768 and 1280px: no sideways page scroll
-and no button smaller than 48px. Playback, stop and switching were
-tested with the generated Sarvam clips. It has not been tried on a real phone.
-
-Phase 2 was checked at 375, 768 and 1280px with a simulated microphone and
-stand-in Sarvam and OpenAI servers. It has not been run against the real
-speech-to-text services, with real speech, or on a phone.
-
-Phase 2B was checked the same way, with a stand-in Whisper model. The real model
-has not been downloaded or run.
-
-The combined Phase 2 was checked at 375, 768 and 1280px with the real Python
-service and stand-in speech and feedback models. Silero VAD was run on real MP3
-speech.
-
-## Asset licenses
-
-| Asset | Use | License |
-| --- | --- | --- |
-| Placeholder avatars (`PlaceholderAvatar.jsx`) and navigation icons | Drawn for this project | Project's own; no third-party art |
-| [Baloo 2](https://fontsource.org/fonts/baloo-2) via `@fontsource/baloo-2` | Headings | SIL Open Font License 1.1 |
-| React, React DOM | App | MIT |
-| Express, ws | Server | MIT |
-| Vite, @vitejs/plugin-react | Build tools | MIT |
-
-No DiceBear, Open Peeps, LottieFiles or AI-generated art is included yet. Check
-and record the license of each file before adding it.
+Sources: [Sarvam speech-to-text](https://docs.sarvam.ai/api/api-guides-tutorials/models/saaras),
+[Sarvam chat API](https://docs.sarvam.ai/api-reference/chat/chat-completions),
+[Sarvam text-to-speech](https://docs.sarvam.ai/api-reference-docs/text-to-speech/convert),
+[Sarvam pricing](https://docs.sarvam.ai/api/getting-started/pricing),
+[faster-whisper](https://github.com/SYSTRAN/faster-whisper).

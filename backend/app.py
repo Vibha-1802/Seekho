@@ -443,22 +443,31 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
         """Runs in the background as soon as she stops: timings pass, filler pass, then the full analysis.
         "Get my feedback" then only waits for whatever is still left."""
         record = records[sid]
+        started = time.perf_counter()
         try:
-            result = await transcribe_recording(record["wav"], {"sarvam": quick, "whisper": None}, max_retries=0,
-                                                cache=cache, session=record["session"],
-                                                config=json.dumps(["stream", language]))
-            if result.get("status") == "ok":
-                record["transcription"] = result
-            if env.get("FILLER_PASS", "1") != "0":
+            async def timings():
+                result = await transcribe_recording(record["wav"], {"sarvam": quick, "whisper": None}, max_retries=0,
+                                                    cache=cache, session=record["session"],
+                                                    config=json.dumps(["stream", language]))
+                if result.get("status") == "ok":
+                    record["transcription"] = result
+
+            async def fillers():
+                if env.get("FILLER_PASS", "1") == "0":
+                    return
                 try:
                     record["verbatim"] = await asyncio.wait_for(verbatim_fillers(record["wav"]), 15)
                 except Exception as problem:
                     record["verbatim_reason"] = f"verbatim pass failed: {str(problem)[:80]}"
-            started = time.perf_counter()
+
+            # Both Sarvam passes at the same time, not one after the other.
+            await asyncio.gather(timings(), fillers())
+            passes = round(time.perf_counter() - started, 1)
             out = await analyse(record, store, options["learner"], providers, confirmed=record["server_text"],
                                 choice=options["provider"], character=options["character"], tone=options["tone"],
                                 session=record["session"])
-            print(f"Feedback ready in the background {round(time.perf_counter() - started, 1)} s after the stream ended")
+            print(f"Feedback ready in the background {round(time.perf_counter() - started, 1)} s after the stream ended "
+                  f"(Sarvam passes {passes} s, analysis {round(time.perf_counter() - started - passes, 1)} s)")
             return out
         except Exception as problem:
             print(f"Background feedback failed: {problem}")

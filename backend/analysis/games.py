@@ -175,6 +175,21 @@ def find(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, 
             elif latin(o["suggested"]) and not unsafe(o["suggested"]):
                 g["items"].append({"concept_id": p["id"], "category": p["category"], "original": o["original"],
                                    "suggested": o["suggested"], "explanation": p.get("explanation", "")})
+    # A missing small word the LLM did not list as a pattern, but its own reading of her idea shows:
+    # "I Live Jaipur." meant "I live in Jaipur." Only added words like in/on/a/the count; nothing else changes.
+    have = {i["original"].lower() for g in grouped.values() for i in g["items"]}
+    for t in thoughts:
+        said, meant = t["original"].strip(), t["meaning"].strip()
+        if not (latin(said) and latin(meant) and sayable(meant)) or said.lower() in have or len(keys(said)) < 2:
+            continue
+        old, new = changed_words(said, meant)
+        if not old and new and len(new) <= 2 and all(w.lower() in PREPOSITIONS + ARTICLES for w in new):
+            g = grouped.setdefault("lost_and_found", {"count": 0, "affects": True, "seen": False, "items": []})
+            g["count"] += 1
+            g["items"].append({"concept_id": f"small_word_{new[0].lower()}", "category": "prepositions",
+                               "original": said.rstrip(".!?"), "suggested": meant.rstrip(".!?"),
+                               "explanation": f"The small word '{new[0].lower()}' joins the words together, so the meaning is clear.",
+                               "from": "thought map"})
     for s in unfinished:
         text = sentence_text(tokens, s["start"], s["end"])
         if latin(text) and len(keys(text)) >= 2:
