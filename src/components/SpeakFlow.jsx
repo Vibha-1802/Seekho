@@ -273,7 +273,9 @@ export default function SpeakFlow({ onBack, onBusy }) {
       )}
       {stage === 'game' && (
         <GameShell
+          key={gameId}
           gameId={gameId}
+          onNext={(id) => setGameId(id)}
           onRecordAgain={() => reset('')}
           onClose={(outcome) => { setGameState(outcome === 'failed' ? 'failed' : 'played'); setStage('feedback'); }}
         />

@@ -48,7 +48,7 @@ export function loadGame(gameId) {
   return contentCache.get(gameId);
 }
 
-export const nextGame = async () => (await call('/api/games/next')).json();
+export const nextGame = async (attempt) => (await call(`/api/games/next${attempt ? `?attempt=${encodeURIComponent(attempt)}` : ''}`)).json();
 
 export const setGameStatus = (gameId, status) =>
   call(`/api/games/${gameId}/status`, { method: 'POST', body: JSON.stringify({ status }) }).catch(() => {});

@@ -17,7 +17,7 @@ from .compare import contains
 from .guard import DEVANAGARI, new_names, placeholder, sayable, unsafe, unsafe_hindi
 from .nlp import english_model
 
-GAMES = ["pause_architect", "thinking_cafe", "listening_camera", "language_backpack", "time_post_office",
+GAMES = ["thinking_cafe", "listening_camera", "language_backpack", "time_post_office",
          "family_group_chat", "lost_and_found", "movie_director"]
 GRAMMAR_GAMES = {"time_post_office", "family_group_chat", "lost_and_found", "movie_director"}
 JOINERS = {"and", "but", "because", "so", "then", "also", "or"}
@@ -89,16 +89,6 @@ def sentence_text(tokens, start, end, keep_fillers=False):
     return " ".join(t["text"] for t in tokens[start:end + 1] if keep_fillers or not t["filler"])
 
 
-def rest_points(words, ends=None):
-    """Where a pause sits between ideas: the end of every sentence, and before a joiner (and, because…)
-    that starts a new idea. Never inside an idea."""
-    points = set(ends or []) | {len(words) - 1}
-    for i, w in enumerate(words[:-1]):
-        if w["text"][-1:] in ".!?" or (describe(words[i + 1]["text"])["key"] in JOINERS and i - max([-1, *[p for p in points if p < i]]) >= 3):
-            points.add(i)
-    return sorted(points)
-
-
 def find(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, settings, has_audio):
     """Every game whose evidence crosses its threshold. Uncertain evidence is listed apart and not used."""
     games = settings["games"]
@@ -107,34 +97,6 @@ def find(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, 
     def add(game, count, affects, evidence, source):
         found[game] = {"game": game, "count": count, "affects_communication": int(bool(affects)),
                        "evidence": evidence, "source": source}
-
-    # Pause Architect: long pauses inside a sentence.
-    long_inside = [p for p in math.get("pauses", []) if p.get("placement") == "within_sentence"
-                   and p["duration"] >= settings["long_pause_s"] and p.get("previous_i") is not None]
-    real = real_sentences(tokens, sentences)
-    if long_inside and real:
-        # Her stretch of speech with the longest mid-sentence pause, plus the next real sentence, so the bridge
-        # shows two ideas: pausing between them is natural; pausing inside one splits it.
-        p = max(long_inside, key=lambda x: x["duration"])
-        at = next((n for n, s in enumerate(real) if s["start"] <= p["previous_i"] <= s["end"]), None)
-        if at is None:
-            skipped.append({"game": "pause_architect", "reason": "the long pause is not inside a full English sentence"})
-        else:
-            chosen = real[at:at + 2]
-            words, ends = [], []
-            for s in chosen:
-                part = [t for t in tokens[s["start"]:s["end"] + 1] if not t["filler"]]
-                words += [{"text": t["text"].strip(), "i": t["i"]} for t in part]
-                ends.append(len(words) - 1)
-            gaps = {q["previous_i"]: q["duration"] for q in long_inside}
-            for n, w in enumerate(words):
-                w["gap_after_s"] = gaps.get(w["i"]) if n not in ends else None
-            if any(t["uncertain"] for s in chosen for t in tokens[s["start"]:s["end"] + 1]):
-                skipped.append({"game": "pause_architect", "reason": "the sentence has words the engines were unsure of"})
-            else:
-                add("pause_architect", len(long_inside), games["pause_architect"]["affects_communication"],
-                    f"{len(long_inside)} pause(s) of {settings['long_pause_s']} s or more inside a sentence "
-                    f"(longest {p['duration']} s)", {"words": words, "rest_after": rest_points(words, ends)})
 
     # Thinking Café: fillers, counted from the shown transcript and the background verbatim pass.
     fillers = [t for t in tokens if t["filler"] and not t["uncertain"]]
@@ -249,21 +211,6 @@ def select(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim
     ranked = rank(found, seen_games)
     return {"level": level_for(indices, settings), "ranked": ranked[:settings["max_games"]], "all": ranked,
             "skipped": skipped, "answer_check": check}
-
-
-def said_well(row, current, transcript, has_audio):
-    """True when a pending game's part is now said well; False keeps it (including no chance to use it)."""
-    game, source = row["game"], row["source"]
-    if game in GRAMMAR_GAMES:
-        checks = {c["concept_id"]: c for c in current.get("concept_checks", [])}
-        if any(contains(transcript, i["suggested"]) for i in source.get("items", []) if i.get("suggested")):
-            return True
-        return any(checks.get(i["concept_id"], {}).get("had_opportunity") and checks[i["concept_id"]].get("used_correctly")
-                   for i in source.get("items", []))
-    if game == "language_backpack":
-        return any(contains(transcript, i["english"]) for i in source.get("items", []))
-    # Fluency games: only audio can show it; with audio and no new finding, she said it comfortably.
-    return has_audio
 
 
 # ---------------------------------------------------------------- templates
@@ -392,18 +339,6 @@ def template(game, source, level, transcript):
                            "reason_hi": "पूरा वाक्य पूरी बात बताता है। जो भी अंत सही बैठे, वह ठीक है।",
                            "target": item["original"] + " …", "focus": item["original"], "check": "open",
                            "hint_en": f"Start with: {item['original']}", "hint_hi": f"ऐसे शुरू करें: {item['original']}"})
-    elif game == "pause_architect":
-        words = source["words"]
-        sentence = " ".join(w["text"] for w in words)
-        notice = {"words": words}
-        rounds.append({"kind": "platforms", "words": [w["text"] for w in words], "rest_after": source["rest_after"],
-                       "prompt_en": "Put a resting log at the end of each sentence or idea. That is where a pause sounds natural. Where you paused inside an idea, the bridge needs no log.",
-                       "prompt_hi": "हर वाक्य या विचार के अंत में आराम का लट्ठा रखें।",
-                       "reason_en": "Pausing between ideas sounds calm and clear. A pause in the middle of an idea can split it.",
-                       "reason_hi": "विचारों के बीच रुकना शांत और साफ़ लगता है। विचार के बीच में रुकने से वह टूट सकता है।",
-                       "target": sentence, "focus": sentence, "check": "pause",
-                       "hint_en": "Look for the end of an idea, or a word like 'and' or 'because'.",
-                       "hint_hi": "विचार का अंत ढूँढें, या 'and' और 'because' जैसे शब्द।"})
     elif game == "thinking_cafe":
         notice = {"steam": source["fillers"], "sentence": source["with_fillers"]}
         question = TOPIC_QUESTION.get(source.get("topic", "other"), TOPIC_QUESTION["other"])
@@ -432,15 +367,13 @@ def template(game, source, level, transcript):
     if level == "confident":  # fewer ready-made answers
         for r in rounds:
             r["hint_en"] = r["hint_en"] if r["check"] != "open" else "Say it your own way."
-    targets = [r["target"] for r in rounds if r.get("check") in ("contains", "meaning", "pause") and r.get("target")]
+    targets = [r["target"] for r in rounds if r.get("check") in ("contains", "meaning") and r.get("target")]
     return {"game": game, "title": s["title"], "title_hi": s["title_hi"], "level": level, "notice": notice,
             "rounds": rounds, "can_say": targets, "finish_en": FINISH[game][0], "finish_hi": FINISH[game][1],
             "source": "templates"}
 
 
 FINISH = {
-    "pause_architect": ("You connected your thoughts beautifully. It is perfectly okay to pause between ideas.",
-                        "आपने अपने विचार खूबसूरती से जोड़े। विचारों के बीच रुकना बिल्कुल ठीक है।"),
     "thinking_cafe": ("Your thoughts are worth waiting for. You don't need to fill every silence.",
                       "आपके विचार इंतज़ार के लायक हैं। हर चुप्पी को भरने की ज़रूरत नहीं।"),
     "listening_camera": ("Look at all the things you shared! Giving each thought a little space helps others enjoy your story.",
@@ -504,13 +437,9 @@ class CameraExtra(BaseModel):
     pass
 
 
-class PauseExtra(BaseModel):
-    pass
-
-
 EXTRAS = {"language_backpack": BackpackExtra, "family_group_chat": ChatExtra, "time_post_office": PostExtra,
           "lost_and_found": LostExtra, "movie_director": DirectorExtra, "thinking_cafe": CafeExtra,
-          "listening_camera": CameraExtra, "pause_architect": PauseExtra}
+          "listening_camera": CameraExtra}
 ASK = {
     "language_backpack": "expressions: for each Hindi item, a short reusable English chunk for its meaning (e.g. 'I enjoy …'). "
                          "situations: for each chunk, a made-up question from a new friend and a short sample answer that uses the chunk.",
@@ -524,7 +453,6 @@ ASK = {
     "movie_director": "who, doing, what: the corrected sentence split into who, doing what, and the rest. Use only its words.",
     "thinking_cafe": "order_question: one friendly follow-up question about her topic, like a café order.",
     "listening_camera": "Nothing is needed; return {}.",
-    "pause_architect": "Nothing is needed; return {}.",
 }
 
 
@@ -613,7 +541,7 @@ async def build_content(game, source, level, transcript, providers):
     content = template(game, source, level, transcript)
     log = []
     provider = next(iter(providers.values()), None) if providers else None
-    if provider and EXTRAS[game] not in (CameraExtra, PauseExtra):
+    if provider and EXTRAS[game] is not CameraExtra:
         try:
             raw = await provider.complete(prompt(game, content, transcript))
             text = re.sub(r"^```(?:json)?|```$", "", (raw or "").strip(), flags=re.M).strip()
@@ -646,20 +574,7 @@ def content_words(text):
     return [k for k in keys(text) if k not in STOP]
 
 
-def pause_check(r, words, speech, long_pause_s):
-    """Long pauses (≥ long_pause_s) only between ideas. Short pauses never count against her."""
-    rest = {describe(r["words"][i])["key"] for i in r["rest_after"]}
-    timed = [w for w in words if w.get("endMs") is not None]
-    long_gaps = [(a_end, b_start) for (_, a_end), (b_start, _) in zip(speech, speech[1:]) if b_start - a_end >= long_pause_s]
-    placed = []
-    for start, end in long_gaps:
-        before = [w for w in timed if w["endMs"] / 1000 <= start + 0.25]
-        word = describe(before[-1]["word"])["key"] if before else None
-        placed.append({"start": round(start, 2), "duration": round(end - start, 2), "after": word, "between_ideas": word in rest})
-    return placed
-
-
-def check(r, heard, words=None, speech=None, long_pause_s=2.0):
+def check(r, heard):
     """Gentle result for one spoken round. Grammar targets use contains() on the corrected words."""
     detail = {"check": r["check"]}
     if not heard or not heard.strip():
@@ -674,13 +589,6 @@ def check(r, heard, words=None, speech=None, long_pause_s=2.0):
         share = sum(w in got for w in want) / len(want) if want else 0
         ok = share >= 0.6
         detail["content_words_found"] = round(share, 2)
-    elif r["check"] == "pause":
-        want = content_words(r["target"])
-        got = set(content_words(heard))
-        said = sum(w in got for w in want) / len(want) >= 0.6 if want else False
-        placed = pause_check(r, words or [], speech or [], long_pause_s) if speech is not None else []
-        ok = said and all(p["between_ideas"] for p in placed)
-        detail.update(pauses=placed, said_the_sentence=said)
     else:  # open answer, phrase check; the LLM check may replace this
         start = r.get("starter") or r.get("focus") or ""
         extra_words = len(keys(heard)) - len(keys(start))
@@ -694,12 +602,7 @@ def message(result, r):
     if not result["caught"]:
         return "I didn't catch that. Could you say it once more?", "मैं सुन नहीं पाई। क्या आप एक बार और बोलेंगी?"
     if result["ok"]:
-        if r["check"] == "pause" and any(p["between_ideas"] for p in result["detail"].get("pauses", [])):
-            return "Lovely! You paused between ideas, just right.", "बहुत बढ़िया! आप विचारों के बीच रुकीं, बिल्कुल सही।"
         return "Lovely! You said it.", "बहुत बढ़िया! आपने कह दिया।"
-    if r["check"] == "pause" and result["detail"].get("said_the_sentence"):
-        return ("Nice! This time, try resting only where an idea ends.",
-                "अच्छा! इस बार सिर्फ़ वहाँ रुकें जहाँ विचार खत्म होता है।")
     return "Nice try! Listen once more and say it again.", "अच्छी कोशिश! एक बार और सुनें और फिर बोलें।"
 
 
@@ -736,24 +639,35 @@ async def llm_open_check(providers, question, heard):
 OPEN = ("pending", "offered", "later")
 
 
-def invitation(row):
+def invitation(row, store=None, learner=None):
+    """The invitation, with its place in this recording's set of games ("Game 2 of 3")."""
     s = config("games")["games"][row["game"]]
-    return {"game_id": row["id"], "game": row["game"], "title": s["title"], "title_hi": s["title_hi"],
-            "why": s["why"], "why_hi": s["why_hi"], "attempt": row["attempt"]}
+    out = {"game_id": row["id"], "game": row["game"], "title": s["title"], "title_hi": s["title_hi"],
+           "why": s["why"], "why_hi": s["why_hi"], "attempt": row["attempt"]}
+    if store is not None:
+        same = sorted((g for g in store.games(learner) if g["attempt"] == row["attempt"] and g["status"] != "dropped"),
+                      key=lambda g: (-g["rank"], g["created"]))
+        out["position"] = next((n + 1 for n, g in enumerate(same) if g["id"] == row["id"]), 1)
+        out["total"] = len(same)
+    return out
 
 
-def choose_offer(store, learner, session):
-    """At most one offered game per learner. Not a game she put off this session, and not the same game
-    as last time when another one qualifies."""
+def latest_attempt(store, learner):
+    rows = [g for g in store.games(learner) if g["status"] != "dropped"]
+    return max(rows, key=lambda g: g["created"])["attempt"] if rows else None
+
+
+def choose_offer(store, learner, session, attempt=None):
+    """The next game from ONE recording (the given one, or her latest): highest rank first, never one she
+    finished, skipped, or put off this session. Games from earlier recordings are never offered."""
+    import time
+    attempt = attempt or latest_attempt(store, learner)
     rows = store.games(learner)
-    open_rows = [g for g in rows if g["status"] in OPEN and not (g["status"] == "later" and g["session"] == session)]
+    mine = [g for g in rows if g["attempt"] == attempt and g["game"] in GAMES]  # removed games are never offered
+    open_rows = [g for g in mine if g["status"] in OPEN and not (g["status"] == "later" and g["session"] == session)]
     if not open_rows:
         return None
-    offered = [g for g in rows if g["offered_at"]]
-    last = max(offered, key=lambda g: g["offered_at"])["game"] if offered else None
-    ranked = sorted(open_rows, key=lambda g: (-g["rank"], -g["created"]))
-    pick = next((g for g in ranked if g["game"] != last), ranked[0])
-    import time
+    pick = sorted(open_rows, key=lambda g: (-g["rank"], g["created"]))[0]
     for g in rows:
         if g["status"] == "offered" and g["id"] != pick["id"]:
             store.update_game(g["id"], learner, status="pending")
@@ -762,20 +676,15 @@ def choose_offer(store, learner, session):
 
 
 def after_attempt(store, learner, attempt_id, session, selection, current, transcript, has_audio):
-    """Re-choose from the new evidence, save up to 3 games, and offer one. Returns (invitation or None, log)."""
+    """A new recording starts a fresh set: every waiting game from earlier recordings is dropped, up to 3 games
+    are saved from this one, and the top one is offered. Returns (invitation or None, log)."""
     import uuid
     log = []
-    picked = {f["game"]: f for f in selection["ranked"]}
     for row in store.games(learner, OPEN):
-        if row["game"] in picked:
-            store.update_game(row["id"], learner, status="dropped")
-            log.append({"game": row["game"], "action": "replaced with new evidence"})
-        elif said_well(row, current, transcript, has_audio):
-            store.update_game(row["id"], learner, status="dropped")
-            log.append({"game": row["game"], "action": "dropped: she now says that part well"})
-        else:
-            log.append({"game": row["game"], "action": "kept: no chance to use it this time"})
+        store.update_game(row["id"], learner, status="dropped")
+        log.append({"game": row["game"], "action": "dropped: from an earlier recording"})
     for f in selection["ranked"]:
         store.add_game(uuid.uuid4().hex, learner, attempt_id, f["game"], f["rank"], selection["level"], f)
-    row = choose_offer(store, learner, session)
-    return (invitation(row) if row else None), log
+        log.append({"game": f["game"], "action": f"saved from this recording (rank {f['rank']})"})
+    row = choose_offer(store, learner, session, attempt_id)
+    return (invitation(row, store, learner) if row else None), log

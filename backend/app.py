@@ -254,11 +254,16 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
         raise HTTPException(404, "No such game")
 
     @app.get("/api/games/next")
-    async def next_game(request: Request):
-        """The one invitation for the Meet your coach screen, or null."""
+    async def next_game(request: Request, attempt: str = ""):
+        """The next game from one recording (the given attempt, or her latest), or null.
+        Used after a game ends ("Next game") and by the Meet your coach card."""
         guard_origin(request)
-        row = games.choose_offer(store, learner_of(request), clean_id(request.headers.get("x-session-id")))
-        return {"invitation": games.invitation(row) if row else None}
+        for owner in owners_of(request):
+            row = games.choose_offer(store, owner, clean_id(request.headers.get("x-session-id")),
+                                     clean_id(attempt) if attempt else None)
+            if row:
+                return {"invitation": games.invitation(row, store, owner)}
+        return {"invitation": None}
 
     @app.post("/api/games")
     async def game_content(request: Request):
@@ -272,7 +277,9 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
             content = await games.build_content(row["game"], row["source"], row["level"], transcript, providers)
             store.update_game(row["id"], owner, content=content)
             row = store.game(row["id"], owner)
-        return {"game_id": row["id"], "status": row["status"], **row["content"]}
+        place = games.invitation(row, store, owner)
+        return {"game_id": row["id"], "status": row["status"], "attempt": row["attempt"],
+                "position": place["position"], "total": place["total"], **row["content"]}
 
     @app.post("/api/games/{game_id}/status", status_code=204)
     async def game_status(game_id: str, request: Request):
@@ -298,18 +305,13 @@ def create_app(env=os.environ, client=None, sarvam_ws=stt.SARVAM_WS, store=None,
         if not content or not 0 <= round < len(content["rounds"]):
             raise HTTPException(404, "No such round")
         r = games.round_target(content, round, int(step) if step.isdigit() else step or None)
-        heard, words, speech = "", [], None
+        heard = ""
         try:
             out = await stt.sarvam_engine(key, language, "codemix", client)(body) if key else None
-            heard, words = (out or {}).get("text") or "", (out or {}).get("words") or []
+            heard = (out or {}).get("text") or ""
         except Exception as problem:
             print(f"game transcription failed: {problem}")
-        if r["check"] == "pause":
-            try:
-                speech = await asyncio.to_thread(audio.speech_intervals, audio.decode(body), config("thresholds"))
-            except Exception as problem:
-                print(f"voice detection failed: {problem}")
-        result = games.check(r, heard, words, speech, config("games")["long_pause_s"])
+        result = games.check(r, heard)
         if r["check"] == "open" and result["caught"]:
             judged = await games.llm_open_check(providers, games.open_question(r), heard)
             if judged is not None:

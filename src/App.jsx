@@ -32,7 +32,7 @@ export default function App() {
   if (view === 'game') {
     return (
       <main className="focus">
-        <GameShell gameId={gameId} onClose={() => setView('meet')} onRecordAgain={() => setView('speak')} />
+        <GameShell key={gameId} gameId={gameId} onNext={setGameId} onClose={() => setView('meet')} onRecordAgain={() => setView('speak')} />
       </main>
     );
   }

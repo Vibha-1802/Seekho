@@ -48,19 +48,6 @@ def toks(text):
              "key": describe(w)["key"]} for i, w in enumerate(tokenize(text))]
 
 
-def test_pause_architect_rests_at_the_end_of_each_sentence():
-    tokens = toks("I am studying computer science. I live in Gujarat.")
-    sentences = [{"start": 0, "end": 4}, {"start": 5, "end": 8}]
-    math = {"pauses": [{"previous_i": 2, "duration": 4.0, "placement": "within_sentence"}]}
-    found, _ = games.find(math, tokens, sentences, [], [], [], None, None, games.config("games"), True)
-    source = found["pause_architect"]["source"]
-    assert [w["text"] for w in source["words"]][-1] == "Gujarat."
-    assert source["words"][2]["gap_after_s"] == 4.0  # her pause inside the first idea is shown
-    assert source["rest_after"] == [4, 8]  # natural rests: after "science." and after "Gujarat."
-    short = {"pauses": [{"previous_i": 2, "duration": 0.8, "placement": "within_sentence"}]}
-    assert "pause_architect" not in games.find(short, tokens, sentences, [], [], [], None, None, games.config("games"), True)[0]
-
-
 def test_nonsense_answers_get_try_again_not_a_game():
     tokens = toks("देता। Hi. Don't. 9. What? तो")
     sentences = [{"start": i, "end": i} for i in range(len(tokens))]
@@ -113,26 +100,31 @@ def test_only_one_invitation_and_no_repeat_and_later_and_reload(tmp_path):
     assert games.choose_offer(store, "one", "s2") is not None
 
 
-def test_same_game_not_offered_twice_in_a_row_when_another_qualifies():
+def test_games_from_one_recording_play_one_after_another():
     store = Store(":memory:")
-    a = analysed(store)["games"]["invitation"]["game"]
-    b = analysed(store)["games"]["invitation"]["game"]
-    assert a != b
-    only = Store(":memory:")
-    x = analysed(only, patterns=(SVA,), thoughts=())["games"]["invitation"]["game"]
-    y = analysed(only, patterns=(SVA,), thoughts=())["games"]["invitation"]
-    assert x == y["game"] == "family_group_chat"  # only one qualifies: reused with new content
-    assert sum(g["status"] in ("offered", "pending") for g in only.games("one")) == 1
+    r = analysed(store)
+    first = r["games"]["invitation"]
+    assert first["position"] == 1 and first["total"] == 3
+    order = [first["game"]]
+    current = first
+    for _ in range(2):  # finish the game, then the next one from the same recording is offered
+        store.update_game(current["game_id"], "one", status="done")
+        nxt = games.choose_offer(store, "one", "s1", r["attempt_id"])
+        current = games.invitation(nxt, store, "one")
+        order.append(current["game"])
+    assert len(set(order)) == 3 and current["position"] == 3
+    store.update_game(current["game_id"], "one", status="skipped")
+    assert games.choose_offer(store, "one", "s1", r["attempt_id"]) is None  # all three played
 
 
-def test_said_well_drops_a_pending_game_and_no_chance_keeps_it():
+def test_a_new_recording_drops_every_game_from_earlier_recordings():
     store = Store(":memory:")
     analysed(store, patterns=(SVA, TENSE), thoughts=())
-    pending = {g["game"] for g in store.games("one", ("pending", "offered"))}
-    assert pending == {"family_group_chat", "time_post_office"}
     out = analysed(store, text="My father works in a bank. I like tea", patterns=(), thoughts=())
-    plan = {p["game"]: p["action"] for p in out["games"]["plan"]}
-    assert plan["family_group_chat"].startswith("dropped") and plan["time_post_office"].startswith("kept")
+    assert out["games"]["invitation"] is None  # her English was fine: nothing old comes back
+    assert all(g["status"] in ("dropped", "done", "skipped") for g in store.games("one"))
+    assert games.choose_offer(store, "one", "s2") is None  # not on the Meet screen either
+    assert {p["action"] for p in out["games"]["plan"]} == {"dropped: from an earlier recording"}
 
 
 def test_deleting_an_attempt_removes_its_games_and_rounds_never_touch_history():
@@ -155,8 +147,6 @@ def test_templates_work_for_every_game_without_the_llm():
         "movie_director": {"items": [{"concept_id": "wo", "category": "sentence_structure", "original": "I English learning am",
                                       "suggested": "I am learning English.", "explanation": "x"}]},
         "language_backpack": {"items": [{"hindi": "मुझे cooking पसंद है", "english": "I like cooking", "topic": "interests"}]},
-        "pause_architect": {"words": [{"text": w, "i": i} for i, w in enumerate("I am studying computer science".split())],
-                            "rest_after": [4]},
         "thinking_cafe": {"with_fillers": "umm I am like studying", "clean": "I am studying", "fillers": ["umm", "like"],
                           "topic": "education"},
         "listening_camera": {"ideas": [{"topic": "name", "say": "My name is Priya"}, {"topic": "hometown", "say": "I live in Gujarat"}]},
@@ -202,19 +192,6 @@ def test_father_work_does_not_pass_for_father_works():
     assert not games.check(r, "My father work in a bank")["ok"]
     assert games.check(r, "my father works in a bank")["ok"]
     assert not contains("My father work in a bank", "father works")
-
-
-def test_pause_check_praises_pauses_between_ideas_only():
-    r = games.template("pause_architect", {"words": [{"text": w, "i": i} for i, w in enumerate(
-        "I study science and I like music".split())], "rest_after": [2, 6]}, "beginner", "")["rounds"][0]
-    words = [{"word": w, "startMs": i * 400, "endMs": i * 400 + 300} for i, w in enumerate("I study science and I like music".split())]
-    between = games.check(r, "I study science and I like music", words, [(0, 1.1), (3.5, 5.0)])
-    assert between["ok"] and between["detail"]["pauses"][0]["between_ideas"]
-    assert games.message(between, r)[0].startswith("Lovely! You paused between ideas")
-    inside = games.check(r, "I study science and I like music", words, [(0, 0.3), (3.0, 5.0)])
-    assert not inside["ok"] and "resting only where an idea ends" in games.message(inside, r)[0]
-    short = games.check(r, "I study science and I like music", words, [(0, 0.3), (0.9, 5.0)])
-    assert short["ok"]  # short pauses never count against her
 
 
 def test_not_caught_says_so():
@@ -407,3 +384,15 @@ def test_a_blank_is_never_the_try_this_fix():
     r = run("I like to.", {"one_fix": {"original": "I like to.", "suggested": "I like to [do something].", "why": "x"}})
     assert r["feedback"]["try_this"] is None
     assert any(g["target"] == "one_fix" and "blank" in g["reason"] for g in r["guard_log"])
+
+
+def test_pause_architect_is_removed_and_old_rows_are_never_offered():
+    assert "pause_architect" not in games.GAMES and "pause_architect" not in games.config("games")["games"]
+    tokens = toks("I am studying computer science. I live in Gujarat.")
+    math = {"pauses": [{"previous_i": 2, "duration": 4.0, "placement": "within_sentence"}]}
+    found, _ = games.find(math, tokens, [{"start": 0, "end": 4}, {"start": 5, "end": 8}], [], [], [], None, None,
+                          games.config("games"), True)
+    assert "pause_architect" not in found
+    store = Store(":memory:")
+    store.add_game("old", "one", "a1", "pause_architect", 9, "beginner", {"source": {}})
+    assert games.choose_offer(store, "one", "s1", "a1") is None

@@ -146,7 +146,7 @@ docs do not list it). Node server not deleted: parity on a real recording has no
 | Meet your coach "A game for you" card | Done | browser | |
 | Separate small LLM call, guarded, template fallback | Done | test_games | real Sarvam call not run |
 | POST /api/games/check: contains(), pause check, open check, "didn't catch that" | Done | test_games | real microphone and Sarvam not run |
-| Eight games with their own scene and interaction | Done | browser at 320px (all 8), full play of Time Post Office | other seven played only to Discover in the browser |
+| Seven games with their own scene and interaction (Pause Architect removed) | Done | browser at 320px (all 8), full play of Time Post Office | other seven played only to Discover in the browser |
 | Hint, Hear it, Try again, Skip, move on after two tries, end screen | Done | browser | |
 | Context fillers (like, actually, basically, you know, matlab) | Done, needs LLM | test_games | |
 | Background verbatim filler pass | Done | test_games (evidence only) | real Sarvam not run; extra cost |

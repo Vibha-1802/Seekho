@@ -288,6 +288,9 @@ After "Get my feedback" the page stays short: one strength, the progress card, a
 invitation with a line about why it suits her ("Play" or "Maybe later"). "See my full answer" opens the
 upgraded answer on its own screen. Games never appear inside the feedback page and never one after another.
 
+Pause Architect was removed: the live transcript puts a full stop wherever she paused, so its
+"sentences" were often fragments and the resting logs landed in the wrong places.
+
 **Choosing (code, `backend/analysis/games.py`, `backend/config/games.json`).** Evidence already computed for
 the attempt is grouped by game. Uncertain evidence (words the engines were unsure of, or a slip she fixed
 herself) is skipped. Up to 3 games are kept; the top one is offered now and the rest wait in the `games`
@@ -295,7 +298,6 @@ table. `rank = 3 × affects_communication + min(count, 3) + seen_before`.
 
 | Game | Chosen when |
 | --- | --- |
-| Pause Architect | a pause of 2 s or more inside a full English sentence (3+ real words). The bridge shows that sentence and the next; logs go at the end of each sentence or idea, never inside one |
 | Thinking Café | 3 or more fillers (transcript, words the LLM marked as fillers in context, or the verbatim pass) |
 | Listening Camera | articulation rate ≥ 220 wpm (**untested threshold**) and an unfinished or restarted sentence |
 | Language Backpack | a Hindi phrase of 2+ real Hindi words whose English is one clear sentence (3+ words) |
@@ -311,12 +313,12 @@ two-word fragments), she sees a gentle "Let's try that once more" popup with sta
 
 Level is beginner (Hindi hints shown) unless `independent_practice_readiness` is known and at least 0.6.
 
-**When games appear.** Only one invitation is open at a time, for a learner. The next waiting game is
-offered after her next recording or as "A game for you" on Meet your coach. After each recording the choice
-is made again: a waiting game is dropped if she now says that part well, kept if there was no chance to use
-it. The same game is not offered twice in a row when another one qualifies. "Maybe later" keeps it waiting
-and it is not offered again in that browser tab's session. Waiting games survive a reload and are deleted with
-the attempt they came from, and with "Delete all my recordings".
+**When games appear.** Each recording gets its own set of up to 3 games, highest rank first. The feedback
+page asks once: "Would you like to play a game?" When a game ends (or is skipped), its end screen offers
+"Next game: … (2 of 3)" from the same recording, until all of them are played. Games are never carried over:
+a new recording drops every waiting game from earlier recordings, so a game only ever comes from what she just
+said. "Maybe later" keeps the current recording's games for the Meet your coach card, but not again in that
+browser tab's session. Games are deleted with their attempt and with "Delete all my recordings".
 
 **Content.** `POST /api/games` builds content for the offered game only, from templates using her stored
 words. One small, separate LLM call may add made-up situations or other people (all labelled made-up). The
@@ -331,8 +333,7 @@ or red marks.
 
 **Checking a spoken round** (`POST /api/games/check`, WAV in memory only). The target is read from the server.
 Grammar rounds use `contains()` on the corrected words, so "My father work in a bank" does not pass for
-"father works". The pause game runs voice detection: long pauses must sit at the ends of ideas; short pauses
-never count. Idea rounds need 60% of the content words. Open rounds use a short LLM check, with a phrase
+"father works". Idea rounds need 60% of the content words. Open rounds use a short LLM check, with a phrase
 check as fallback. If nothing was heard, the app says it did not catch that.
 
 **Fillers.** "like", "actually", "basically", "you know" and "matlab" count only when the LLM quotes them as

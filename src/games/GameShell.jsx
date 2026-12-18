@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCoach } from '../context/CoachContext.jsx';
 import data from '../data/characters.json';
-import { checkRound, fetchSpeech, loadGame, logEvent, setGameStatus } from '../services/analysis.js';
+import { checkRound, fetchSpeech, loadGame, logEvent, nextGame, setGameStatus } from '../services/analysis.js';
 import { createRecorder, microphoneSupported } from '../services/audio/recorder.js';
 import { joinPcm, pcmToWav } from '../services/audio/wav.js';
 import { stopSpeaking } from '../utils/speak.js';
@@ -17,14 +17,14 @@ const WORDS = {
     back: 'Back', hint: 'Hint', skip: 'Skip', hear: 'Hear it', slow: 'Hear it slowly', next: 'Next', go: "Let's go",
     record: 'Say it', stop: 'Stop', again: 'Try again', moveOn: "Let's move on, you did well", listening: 'Listening… press Stop when you finish.',
     checking: 'Listening to you…', canSay: 'What you can say now', recordAgain: 'Record my answer again', done: 'Done for now',
-    skipped: "That's okay. We'll keep this game for another day.", why: 'Why', step: ['Notice', 'Discover', 'Understand', 'Say it'],
+    skipped: "That's okay. You can skip any game, no problem at all.", why: 'Why', step: ['Notice', 'Discover', 'Understand', 'Say it'],
     loading: 'Setting up your game…', yourTurn: 'Your turn',
   },
   hi: {
     back: 'वापस', hint: 'संकेत', skip: 'छोड़ें', hear: 'सुनिए', slow: 'धीरे सुनिए', next: 'आगे', go: 'चलिए',
     record: 'बोलिए', stop: 'रोकें', again: 'फिर से', moveOn: 'चलिए आगे बढ़ें, आपने अच्छा किया', listening: 'सुन रही हूँ… पूरा होने पर "रोकें" दबाएँ।',
     checking: 'आपको सुन रही हूँ…', canSay: 'अब आप यह कह सकती हैं', recordAgain: 'मेरा जवाब फिर से रिकॉर्ड करें', done: 'अभी के लिए बस',
-    skipped: 'कोई बात नहीं। यह खेल किसी और दिन के लिए रखेंगे।', why: 'क्यों', step: ['देखिए', 'खोजिए', 'समझिए', 'बोलिए'],
+    skipped: 'कोई बात नहीं। आप कोई भी खेल छोड़ सकती हैं।', why: 'क्यों', step: ['देखिए', 'खोजिए', 'समझिए', 'बोलिए'],
     loading: 'आपका खेल तैयार हो रहा है…', yourTurn: 'अब आपकी बारी',
   },
 };
@@ -46,7 +46,7 @@ function startLang() {
   }
 }
 
-export default function GameShell({ gameId, onClose, onRecordAgain }) {
+export default function GameShell({ gameId, onClose, onRecordAgain, onNext }) {
   const { character, selectedTone } = useCoach();
   const [content, setContent] = useState(null);
   const [lang, setLang] = useState(startLang);
@@ -60,6 +60,7 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
   const [playing, setPlaying] = useState('');
   const [said, setSaid] = useState([]);
   const [skipped, setSkipped] = useState(false);
+  const [next, setNext] = useState(null); // the next game from the same recording
   const recorder = useRef(null);
   const player = useRef(null);
   const heading = useRef(null);
@@ -162,15 +163,26 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
       setStep('discover');
       return;
     }
-    setGameStatus(gameId, 'done');
+    finish('done');
+  }
+
+  // After a game ends, the next game from the same recording is ready to play (up to 3 in all).
+  async function finish(status) {
     setStep('end');
+    await setGameStatus(gameId, status);
+    try {
+      const out = await nextGame(content.attempt);
+      if (out.invitation && out.invitation.game_id !== gameId) {
+        setNext(out.invitation);
+        loadGame(out.invitation.game_id).catch(() => {});
+      }
+    } catch { /* no next game */ }
   }
 
   function skip() {
     player.current?.stop();
-    setGameStatus(gameId, 'skipped');
     setSkipped(true);
-    setStep('end');
+    finish('skipped');
   }
 
   function showHint() {
@@ -185,7 +197,10 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
     <section className={`game game-${content.game}`} aria-labelledby="game-title">
       <header className="game-bar">
         <button type="button" className="game-chip" onClick={() => { player.current?.stop(); onClose('back'); }}>← {w.back}</button>
-        <h1 id="game-title">{lang === 'hi' ? content.title_hi : content.title}</h1>
+        <h1 id="game-title">
+          {lang === 'hi' ? content.title_hi : content.title}
+          {content.total > 1 && <small className="game-count">{lang === 'hi' ? `खेल ${content.position} / ${content.total}` : `Game ${content.position} of ${content.total}`}</small>}
+        </h1>
         <div className="game-lang" role="group" aria-label="Explain in">
           <button type="button" className="game-chip" aria-pressed={lang === 'en'} onClick={() => chooseLang('en')}>EN</button>
           <button type="button" className="game-chip" aria-pressed={lang === 'hi'} onClick={() => chooseLang('hi')}>हिं</button>
@@ -270,7 +285,15 @@ export default function GameShell({ gameId, onClose, onRecordAgain }) {
                 <ul className="game-said">{said.map((s) => <li key={s}><span aria-hidden="true">✓</span> {s}</li>)}</ul>
               </>
             )}
-            <button type="button" className="game-main" onClick={onRecordAgain}>{w.recordAgain}</button>
+            {next ? (
+              <>
+                <button type="button" className="game-main" onClick={() => onNext(next.game_id)}>
+                  {lang === 'hi' ? `अगला खेल: ${next.title_hi}` : `Next game: ${next.title}`}
+                  {next.total > 1 && <small className="game-count"> ({next.position} {lang === 'hi' ? 'में से' : 'of'} {next.total})</small>}
+                </button>
+                <button type="button" className="game-chip wide" onClick={onRecordAgain}>{w.recordAgain}</button>
+              </>
+            ) : <button type="button" className="game-main" onClick={onRecordAgain}>{w.recordAgain}</button>}
             <button type="button" className="game-chip wide" onClick={() => onClose(skipped ? 'skipped' : 'done')}>{w.done}</button>
           </div>
         )}

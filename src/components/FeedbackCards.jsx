@@ -242,7 +242,8 @@ export default function FeedbackCards({ result, demo, audioBlob, onAgain, onDele
 
       {showInvite && (
         <div className="fb-card fb-invite">
-          <h2>{hindi ? `आपके लिए एक खेल: ${invite.title_hi}` : `A game for you: ${invite.title}`}</h2>
+          <h2>{hindi ? 'क्या आप एक खेल खेलना चाहेंगी?' : 'Would you like to play a game?'}</h2>
+          <p><strong>{hindi ? invite.title_hi : invite.title}</strong>{invite.total > 1 && <small> · {hindi ? `इस रिकॉर्डिंग से ${invite.total} खेल, एक-एक करके` : `${invite.total} short games from this recording, one at a time`}</small>}</p>
           <p>{hindi ? invite.why_hi : invite.why}</p>
           <div className="actions">
             <button type="button" className="primary" onClick={() => onPlay(invite.game_id)}>{hindi ? 'खेलें' : 'Play'}</button>
