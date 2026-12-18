@@ -26,7 +26,11 @@ export default function MovieDirector({ content, round, step, lang, success, onD
       <div className="film-curtain right" aria-hidden="true" />
       <div className="film-stage">
         <p className="film-clap" aria-hidden="true">🎬</p>
-        <p className="film-line">{step === 'notice' ? content.notice.scene : success ? round.target : (roles ? SLOTS.map(([id]) => filled[id] ?? '___').join(' ') : content.notice.scene)}</p>
+        <p className="film-line">
+          {step === 'notice' ? content.notice.scene
+            : step === 'say' ? (round.kind === 'finish' ? (success ? '✓' : '🎥') : round.target)
+              : roles ? SLOTS.map(([id]) => filled[id] ?? '___').join(' ') : content.notice.scene}
+        </p>
       </div>
       {step === 'discover' && roles && (
         <>

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ..settings import config
 from ..text import describe, tokenize
 from .compare import contains
-from .guard import DEVANAGARI, new_names, sayable, unsafe, unsafe_hindi
+from .guard import DEVANAGARI, new_names, placeholder, sayable, unsafe, unsafe_hindi
 from .nlp import english_model
 
 GAMES = ["pause_architect", "thinking_cafe", "listening_camera", "language_backpack", "time_post_office",
@@ -202,7 +202,15 @@ def find(math, tokens, sentences, events, patterns, thoughts, bridge, verbatim, 
         g["affects"] |= bool(p.get("affects_communication"))
         g["seen"] |= bool(p.get("seen_before"))
         for o in p["occurrences"]:
-            if latin(o["suggested"]) and not unsafe(o["suggested"]):
+            if placeholder(o["suggested"]) and latin(o["original"]):
+                # "I like to." -> "I like to [do something]": an unfinished sentence, whatever its category.
+                # It goes to the Movie Director, where she finishes the scene her own way.
+                d = grouped.setdefault("movie_director", {"count": 0, "affects": True, "seen": False, "items": []})
+                d["count"] += 1
+                d["items"].append({"concept_id": p["id"], "category": "incomplete_sentence",
+                                   "original": o["original"].strip().rstrip(".!?…").strip(), "suggested": None,
+                                   "explanation": p.get("explanation", "")})
+            elif latin(o["suggested"]) and not unsafe(o["suggested"]):
                 g["items"].append({"concept_id": p["id"], "category": p["category"], "original": o["original"],
                                    "suggested": o["suggested"], "explanation": p.get("explanation", "")})
     for s in unfinished:

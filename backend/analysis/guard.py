@@ -129,6 +129,14 @@ def sayable(english):
     return bool(english) and not META.search(english) and not THIRD.search(english)
 
 
+PLACEHOLDER = re.compile(r"[\[\]{}<>]|_{2,}|\.\.\.|…|\b(something|someone|somewhere|xyz)\b", re.I)
+
+
+def placeholder(text):
+    """A blank to fill ("I like to [do something].") is not a sentence she can say."""
+    return bool(PLACEHOLDER.search(text or ""))
+
+
 def learner_text(analysis):
     """Every LLM field the learner may see."""
     fix = analysis.get("one_fix") or {}
@@ -148,6 +156,9 @@ def apply(analysis, tokens, transcript):
         fix = None
     if fix and (not_english(fix["suggested"]) or not_english(fix.get("why", ""))):
         log.append({"target": "one_fix", "action": "dropped", "reason": "suggestion is not in English"})
+        fix = None
+    if fix and placeholder(fix["suggested"]):
+        log.append({"target": "one_fix", "action": "dropped", "reason": "suggestion has a blank to fill, not a sentence"})
         fix = None
     out["one_fix"] = fix
     bridge = analysis.get("bridge")

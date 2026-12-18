@@ -386,3 +386,24 @@ def test_backpack_does_not_repeat_the_same_english():
                 {"topic": "ambitions", "original": "इंग्लिश सीखना चाहती हूँ", "meaning": "I want to learn English.", "language": "hindi"}]
     found, _ = games.find({"pauses": []}, [], [], [], [], thoughts, None, None, games.config("games"), False)
     assert len(found["language_backpack"]["source"]["items"]) == 1
+
+
+def test_a_blank_suggestion_becomes_finish_the_scene_and_any_good_ending_passes():
+    pattern = {"id": "aux_am", "category": "sentence_structure", "count": 1, "status": "unresolved", "uncertainty": False,
+               "occurrences": [{"original": "I like to.", "suggested": "I like to [do something].", "explanation": "x"}]}
+    found, _ = games.find({"pauses": []}, [], [], [], [pattern], [], None, None, games.config("games"), False)
+    item = found["movie_director"]["source"]["items"][0]
+    assert item["suggested"] is None and item["original"] == "I like to"
+    r = games.template("movie_director", found["movie_director"]["source"], "beginner", "I like to.")["rounds"][0]
+    assert r["kind"] == "finish" and r["check"] == "open" and "[" not in json.dumps(r)
+    assert games.check(r, "I like to dance.")["ok"]
+    assert not games.check(r, "I like to")["ok"]  # the scene still needs an ending
+    sva = {**pattern, "category": "subject_verb_agreement"}
+    found, _ = games.find({"pauses": []}, [], [], [], [sva], [], None, None, games.config("games"), False)
+    assert "family_group_chat" not in found and "movie_director" in found
+
+
+def test_a_blank_is_never_the_try_this_fix():
+    r = run("I like to.", {"one_fix": {"original": "I like to.", "suggested": "I like to [do something].", "why": "x"}})
+    assert r["feedback"]["try_this"] is None
+    assert any(g["target"] == "one_fix" and "blank" in g["reason"] for g in r["guard_log"])
